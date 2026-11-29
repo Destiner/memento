@@ -82,15 +82,12 @@ latency comparison.
 ## Scale and MCP verification
 
 ```sh
-bun run build
-node --import tsx experiments/search-relevance/smoke.ts /tmp/memento-search-smoke.json
+bunx vitest run test/integration/cloudflare-worker.test.ts
 node --import tsx experiments/search-relevance/scale.ts /tmp/memento-search-scale.json
 ```
 
-`smoke.ts` launches `node dist/main.js` over MCP stdio in a disposable home. It
-creates synthetic memories, runs positive and unrelated searches, and verifies
-four successful tool calls and content-free diagnostics in the isolated event log.
-A transcript alone is not proof that a call reached the server.
+The Worker integration test exercises authenticated HTTP MCP and checks search
+and persisted data using synthetic accounts in local workerd.
 
 `scale.ts` checks deterministic 1,000- and 5,000-record corpora, including crowded
 identifier-prefix decoys and missing exact targets. It measures ranking only,

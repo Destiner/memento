@@ -174,11 +174,9 @@ policy remains `unknown` unless a trustworthy deployment window is supplied via
 
 ## Offline usage dashboard
 
-The separate `memento report --snapshot <export-directory>` command renders an
-explicit offline export containing `logs/`, `memories/`, and `projects/`. It is
-read-only and loopback-only, never loads a live local home, and does not fetch
-cloud telemetry. Missing snapshot directories fail rather than displaying a
-misleading empty live dashboard. There is no automatic cloud export command yet.
+Run `bun run report -- --snapshot <directory>` from the repository root to view
+an offline dataset containing `logs/`, `memories/`, and `projects/`. The report
+is read-only, listens on loopback, and does not fetch cloud telemetry.
 
 ## Development and versioning
 
