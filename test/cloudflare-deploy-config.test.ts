@@ -9,19 +9,23 @@ function readConfig(name: string): unknown {
   return config;
 }
 
-test('production differs from dark staging only by script name and custom domain', () => {
-  const staging = readConfig('wrangler.jsonc');
-  expect(staging).toMatchObject({
-    name: 'memento-cf-stage',
+test('production retains its custom domain and SQLite Durable Object identities', () => {
+  const production = readConfig('wrangler.production.jsonc');
+  expect(production).toMatchObject({
+    name: 'memento-cf-prod',
+    main: 'cloudflare/worker.ts',
     workers_dev: false,
     preview_urls: false,
-  });
-  for (const key of ['route', 'routes', 'triggers', 'env']) {
-    expect(staging).not.toHaveProperty(key);
-  }
-  expect(readConfig('wrangler.production.jsonc')).toEqual({
-    ...(staging as object),
-    name: 'memento-cf-prod',
     routes: [{ pattern: 'memento.destiner.io', custom_domain: true }],
+    durable_objects: {
+      bindings: [
+        { name: 'MEMENTO_AUTH', class_name: 'AuthObject' },
+        { name: 'MEMENTO_ACCOUNTS', class_name: 'AccountObject' },
+      ],
+    },
+  });
+  expect(production).toHaveProperty('migrations.0', {
+    tag: 'v1',
+    new_sqlite_classes: ['AuthObject', 'AccountObject'],
   });
 });

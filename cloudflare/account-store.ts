@@ -12,17 +12,11 @@ import { withSerializedMemoryStore } from '../src/store/memory-mutation-lock.js'
 import { rebuildIndexUnlocked } from '../src/store/rebuild.js';
 import { MemoryIndex } from '../src/store/search-index.js';
 
-export type AccountDocument = { path: string; contents: string };
+type AccountDocument = { path: string; contents: string };
 
 const MAX_DOCUMENTS = 1_024;
 const MAX_DOCUMENT_BYTES = 256 * 1024;
 const MAX_ACCOUNT_BYTES = 8 * 1024 * 1024;
-
-export const ACCOUNT_DOCUMENT_LIMITS = Object.freeze({
-  maxDocuments: MAX_DOCUMENTS,
-  maxDocumentBytes: MAX_DOCUMENT_BYTES,
-  maxAccountBytes: MAX_ACCOUNT_BYTES,
-});
 
 const MAX_LOG_EVENTS = 256;
 const MAX_EVENTS_PER_REQUEST = 32;
@@ -34,12 +28,12 @@ const SCRATCH_FILENAME_PREFIX = '.memento-document-';
 type Documents = Map<string, string>;
 type EventLine = { filename: string; line: string };
 type AccountState = {
-  initialized: number;
   clean_index_version: number | null;
   scratch_id: string | null;
 };
 
 function ensureTables(storage: DurableObjectStorage): void {
+  // Keep the unused initialized column so older Worker versions can still read this schema.
   storage.sql.exec(`
     CREATE TABLE IF NOT EXISTS account_documents (
       path TEXT PRIMARY KEY NOT NULL,
@@ -64,7 +58,7 @@ function ensureTables(storage: DurableObjectStorage): void {
 function readState(storage: DurableObjectStorage): AccountState | undefined {
   return storage.sql
     .exec<AccountState>(
-      'SELECT initialized, clean_index_version, scratch_id FROM account_store_state WHERE singleton = 1',
+      'SELECT clean_index_version, scratch_id FROM account_store_state WHERE singleton = 1',
     )
     .toArray()[0];
 }
@@ -148,41 +142,6 @@ function loadDocuments(storage: DurableObjectStorage): AccountDocument[] {
   return documents;
 }
 
-/** Internal export primitive; never returns log, search index, or auth rows. */
-export function readAccountDocuments(storage: DurableObjectStorage): AccountDocument[] {
-  ensureTables(storage);
-  return loadDocuments(storage);
-}
-
-/** Internal import primitive. Caller supplies validated canonical records for one verified target. */
-export async function replaceEmptyAccountDocuments(
-  storage: DurableObjectStorage,
-  documents: readonly AccountDocument[],
-): Promise<void> {
-  const incoming: Documents = new Map();
-  const budget = new DocumentBudget();
-  for (const { path, contents } of documents) {
-    assertDocumentPath(path);
-    budget.add(Buffer.byteLength(contents));
-    if (incoming.has(path)) throw new Error('Duplicate account document path.');
-    incoming.set(path, contents);
-  }
-  ensureTables(storage);
-  storage.transactionSync(() => {
-    const state = readState(storage);
-    if (
-      state?.initialized ||
-      state?.scratch_id ||
-      storage.sql.exec('SELECT 1 FROM account_documents LIMIT 1').toArray().length
-    ) {
-      throw new Error('The destination account store already exists.');
-    }
-    writeDocumentChanges(storage, new Map(), incoming);
-    markInitialized(storage, null);
-  });
-  await storage.sync();
-}
-
 function writeDocumentChanges(
   storage: DurableObjectStorage,
   before: Documents,
@@ -205,15 +164,6 @@ function writeDocumentChanges(
       ...batch.flat(),
     );
   }
-}
-
-function markInitialized(storage: DurableObjectStorage, cleanIndexVersion: number | null): void {
-  storage.sql.exec(
-    `INSERT INTO account_store_state (singleton, initialized, clean_index_version) VALUES (1, 1, ?)
-     ON CONFLICT(singleton) DO UPDATE SET initialized = 1, clean_index_version = excluded.clean_index_version,
-       scratch_id = NULL`,
-    cleanIndexVersion,
-  );
 }
 
 function writeEvents(storage: DurableObjectStorage, events: EventLine[]): void {
@@ -250,7 +200,10 @@ async function hydrate(home: string, documents: Documents): Promise<Map<string, 
   return aliases;
 }
 
-async function snapshot(home: string, aliases: ReadonlyMap<string, string>): Promise<Documents> {
+async function collectDocuments(
+  home: string,
+  aliases: ReadonlyMap<string, string>,
+): Promise<Documents> {
   const budget = new DocumentBudget();
   const documents: Documents = new Map();
   const add = async (path: string, optional = false): Promise<void> => {
@@ -276,7 +229,7 @@ async function snapshot(home: string, aliases: ReadonlyMap<string, string>): Pro
   return documents;
 }
 
-/** The account DO must serialize calls, including imports, and await this before replying. */
+/** The account DO must serialize calls and await this before replying. */
 export async function withAccountStore<T>(
   storage: DurableObjectStorage,
   fn: (store: StoreContext) => Promise<T>,
@@ -341,14 +294,17 @@ export async function withAccountStore<T>(
         },
       ),
     );
-    const after = await snapshot(home, aliases);
+    const after = await collectDocuments(home, aliases);
     await removeScratch(home);
     cleaned = true;
     storage.transactionSync(() => {
       writeDocumentChanges(storage, before, after);
       writeEvents(storage, events);
       // The MCP layer can return a tool error without throwing out of the callback.
-      markInitialized(storage, failedOperation ? null : INDEX_SCHEMA_VERSION);
+      storage.sql.exec(
+        'UPDATE account_store_state SET clean_index_version = ?, scratch_id = NULL WHERE singleton = 1',
+        failedOperation ? null : INDEX_SCHEMA_VERSION,
+      );
     });
     await storage.sync();
     return result;

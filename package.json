@@ -22,12 +22,10 @@
   "main": "./dist/index.js",
   "scripts": {
     "build": "tsc",
-    "start": "node dist/main.js",
     "format:check": "prettier --check .",
-    "check": "bun run lint && bun run format:check && bun run typecheck && bun run typecheck:cloudflare && bun run typecheck:harness && bun run typecheck:retrospective && bun run test && bun run test:operator && bun run test:harness && bun run test:retrospective && bun run build",
+    "check": "bun run lint && bun run format:check && bun run typecheck && bun run typecheck:cloudflare && bun run typecheck:harness && bun run typecheck:retrospective && bun run test && bun run test:harness && bun run test:retrospective && bun run build",
     "typecheck": "tsc --noEmit",
-    "typecheck:cloudflare": "tsc -p cloudflare/tsconfig.json && tsc -p cloudflare/operator/tsconfig.json",
-    "test:operator": "vitest run --config cloudflare/operator/vitest.config.ts",
+    "typecheck:cloudflare": "tsc -p cloudflare/tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
@@ -43,7 +41,6 @@
   "dependencies": {
     "@better-auth/kysely-adapter": "1.7.17",
     "@better-auth/oauth-provider": "1.7.17",
-    "@hono/node-server": "2.1.6",
     "@modelcontextprotocol/sdk": "^1.19.1",
     "better-auth": "1.7.17",
     "hono": "4.13.17",

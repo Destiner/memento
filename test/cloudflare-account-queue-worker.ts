@@ -9,6 +9,9 @@ export class TestAuth extends DurableObject {
   #released = false;
 
   async verify(authorization: string | null) {
+    if (authorization === 'Bearer rejected-queue-fixture') {
+      throw new Error('Synthetic auth RPC failure');
+    }
     if (authorization === 'Bearer held-queue-fixture' && ++this.#checks === 2) {
       while (!this.#released) await new Promise((resolve) => setTimeout(resolve, 5));
     }
@@ -42,13 +45,6 @@ export default {
     const name = pathname === '/other' ? 'other' : 'queue';
     // Use fresh stubs so the callers do not share an RPC delivery queue.
     const account = env.MEMENTO_ACCOUNTS.get(env.MEMENTO_ACCOUNTS.idFromName(name));
-    if (pathname === '/import') {
-      try {
-        return Response.json(await account.importDocuments(await request.json()));
-      } catch {
-        return Response.json(false, { status: 409 });
-      }
-    }
     return account.mcp(request);
   },
 };

@@ -1,28 +1,8 @@
 import { Hono } from 'hono';
 import { BodyLimitError, bufferRequest } from './request-body.js';
 
-import type { AccountStores } from './accounts.js';
 import type { AuthIdentity, AuthService } from './auth/index.js';
 import type { StoreContext } from './server.js';
-
-export function createApplication({
-  origin,
-  auth,
-  accounts,
-}: {
-  origin: string;
-  auth: AuthService;
-  accounts: AccountStores;
-}) {
-  return createHttpApplication({
-    origin,
-    auth,
-    dispatch: async (accountId, request) => {
-      const store = await accounts.get(accountId);
-      return handleMcp(request, store, () => auth.authenticate(request), accountId);
-    },
-  });
-}
 
 export function createHttpApplication({
   origin,
@@ -38,10 +18,8 @@ export function createHttpApplication({
   dispatch(accountId: string, request: Request): Promise<Response>;
 }) {
   const app = new Hono();
-  let stopping = false;
   let active = 0;
   const byAccount = new Map<string, number>();
-  const drained: (() => void)[] = [];
   app.onError((error) =>
     Response.json(
       { error: error instanceof BodyLimitError ? 'invalid_request' : 'temporarily_unavailable' },
@@ -50,7 +28,6 @@ export function createHttpApplication({
   );
   app.use('*', async (c, next) => {
     if (c.req.path === '/health') return next();
-    if (stopping) return c.json({ error: 'shutting_down' }, 503);
     if (new URL(c.req.url).host !== new URL(origin).host)
       return c.json({ error: 'invalid_host' }, 400);
     const requestOrigin = c.req.header('origin');
@@ -61,11 +38,9 @@ export function createHttpApplication({
       await next();
     } finally {
       active--;
-      if (active === 0) for (const resolve of drained.splice(0)) resolve();
     }
   });
   app.get('/health', async (c) => {
-    if (stopping) return c.json({ status: 'stopping' }, 503);
     await ready?.();
     return c.json({ status: 'ok' });
   });
@@ -100,10 +75,6 @@ export function createHttpApplication({
         statusText: response.statusText,
         headers,
       });
-    },
-    async drain() {
-      stopping = true;
-      if (active) await new Promise<void>((resolve) => drained.push(resolve));
     },
   };
 }
@@ -147,7 +118,7 @@ export async function handleMcp(
   }
 }
 
-// Render terminates TLS. Never derive authority from forwarded host/proto headers.
+// Never derive authority from forwarded host/proto headers.
 function canonicalRequest(request: Request, origin: string): Request {
   const url = new URL(request.url);
   const canonical = new Request(`${origin}${url.pathname}${url.search}`, request);

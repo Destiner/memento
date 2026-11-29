@@ -37,25 +37,15 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
   const clients: Client[] = [];
   let runtime: Miniflare | undefined;
   try {
-    const { rawConfig } = experimental_readRawConfig({ config: join(root, 'wrangler.jsonc') });
+    const configPath = join(root, 'wrangler.production.jsonc');
+    const { rawConfig } = experimental_readRawConfig({ config: configPath });
     const config = rawConfig as {
       name: string;
       compatibility_date: string;
       compatibility_flags: string[];
-      workers_dev: boolean;
-      preview_urls: boolean;
-      routes?: unknown;
-      route?: unknown;
-      triggers?: unknown;
       durable_objects: { bindings: { name: string; class_name: string }[] };
       migrations: { new_sqlite_classes: string[] }[];
     };
-    expect(config).toMatchObject({
-      name: 'memento-cf-stage',
-      workers_dev: false,
-      preview_urls: false,
-    });
-    expect(config.routes ?? config.route ?? config.triggers).toBeUndefined();
     const outdir = join(scratch, 'bundle');
     execFileSync(
       process.execPath,
@@ -64,7 +54,7 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
         'deploy',
         '--dry-run',
         '--config',
-        join(root, 'wrangler.jsonc'),
+        configPath,
         '--outdir',
         outdir,
       ],
@@ -310,14 +300,6 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
         "default-src 'none'",
       );
     }
-    for (const path of [
-      '/import',
-      '/_internal/import',
-      '/api/auth/importSnapshot',
-      '/importDocuments',
-    ]) {
-      status(await post(path, {}), 404);
-    }
     status(
       await dispatch('/api/auth/sign-in/social', {
         method: 'POST',
@@ -464,7 +446,6 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
     const accounts = await runtime!.getDurableObjectNamespace('MEMENTO_ACCOUNTS');
     const target = accounts.get(accounts.idFromName(owner.id)) as unknown as {
       mcp(request: WorkerRequest): Promise<WorkerResponse>;
-      importDocuments(documents: unknown): Promise<true>;
     };
     for (const token of [owner.token, other.token]) {
       status(
@@ -477,7 +458,6 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
         401,
       );
     }
-    await expect(target.importDocuments([])).rejects.toThrow('already exists');
   } finally {
     try {
       await Promise.allSettled(clients.map((client) => client.close()));

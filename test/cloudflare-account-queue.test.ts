@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { expect, test } from 'vitest';
 
-test('production account RPCs serialize across requests and recover after a rejected import', async () => {
+test('production account RPCs serialize across requests and recover after a rejected auth RPC', async () => {
   const { outputFiles } = await build({
     entryPoints: [fileURLToPath(new URL('./cloudflare-account-queue-worker.ts', import.meta.url))],
     bundle: true,
@@ -96,7 +96,6 @@ test('production account RPCs serialize across requests and recover after a reje
     expect(await (await search('/other', 'other-queue-fixture')).json()).toMatchObject({
       result: { structuredContent: { result_count: 0 } },
     });
-    const rejectedImport = dispatch('/import', { method: 'POST', body: '[]' });
     await dispatch('/release');
 
     const replies = await Promise.all([first, ...queued]);
@@ -108,7 +107,7 @@ test('production account RPCs serialize across requests and recover after a reje
       ids.push(body.result.structuredContent.id);
     }
     expect(new Set(ids).size).toBe(16);
-    expect((await rejectedImport).status).toBe(409);
+    expect((await search('/queue', 'rejected-queue-fixture')).status).toBe(500);
     for (const id of ids) {
       expect(
         await (await call('/queue', 'queue-fixture', 'get_memory', { id })).json(),

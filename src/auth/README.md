@@ -1,14 +1,12 @@
 # Cloud authentication boundary
 
-Node's `createAuthService(options)` and Cloudflare's
-`createWorkerAuthService(options, storage)` implement the same SQLite-backed
-HTTP authentication service. Import the contract and types from
-`src/auth/index.ts`; Workers import the factory from `cloudflare/auth-service.ts`.
+`AuthObject` runs the SQLite-backed HTTP authentication service created by
+`createWorkerAuthService(options, storage)` in `cloudflare/auth-service.ts`.
 
 ## Integration
 
-- Construct it once, await readiness before accepting traffic, and close it on
-  shutdown. Migrations run before Better Auth initializes and seeds its resource.
+- Initialize the service inside the object's `blockConcurrencyWhile`. Schema
+  updates run before Better Auth initializes and seeds its resource.
 - Route `/`, `/oauth/*`, `/api/auth/*`,
   `/.well-known/oauth-authorization-server`,
   `/.well-known/oauth-authorization-server/api/auth`, and
@@ -20,8 +18,7 @@ HTTP authentication service. Import the contract and types from
   the immutable Better Auth **user** UUID, never a provider subject, client ID,
   session ID or consent reference. Browser cookies do not authenticate MCP.
 - Pass the secret, private email allowlist and configured social credentials from
-  deployment configuration/environment. This module reads no credential files
-  or environment allowlist defaults. Do not expose these options to browsers.
+  private Worker configuration. Do not expose these options to browsers.
 - Configure provider callbacks as `<origin>/api/auth/callback/google` and/or
   `<origin>/api/auth/callback/github`. At least one provider is required.
 
@@ -30,10 +27,11 @@ HTTP authentication service. Import the contract and types from
 Only verified, currently admitted emails can sign in, approve consent, redeem
 codes/refresh tokens, or authenticate MCP. Emails are trimmed/lowercased in the
 configured allowlist and compared to normalized verified provider emails. Change
-the configured allowlist by recreating the service; existing bearer credentials
-are checked against the replacement policy immediately. Automatic account
-linking, public password signup and client/resource administration are disabled.
-Provider tokens are discarded instead of persisted.
+the Worker configuration to update the allowlist; existing bearer credentials
+are checked against the active policy. Automatic account linking, public password
+signup, and client/resource administration are disabled. Google requests
+`openid email profile` and GitHub requests `read:user user:email`. Social-provider
+tokens are discarded instead of persisted.
 
 Authorization code and refresh grants require the exact resource indicator;
 authorization requires S256 PKCE and `mcp`, with optional `offline_access`. Access
@@ -42,22 +40,14 @@ days. Reusing a rotated refresh token invalidates its family, with no replay
 grace period. Access/refresh tokens and codes are SHA-256 hashed at rest. The
 provider requires **encrypted**, not hashed, confidential-client secrets when
 JWTs are disabled; encryption uses the configured Better Auth secret. Keep the
-secret stable across restarts.
+secret stable across deploys.
 
-Use one SQLite owner per origin. Grant operations and bearer checks are
-serialized to fence concurrent rotation/replay/revocation. Bounded uploads and
-social-provider callbacks stay outside that critical section.
-
-- Node uses one process per data directory. The authoritative database is
-  `auth.sqlite` (mode 0600, WAL). Preserve the database and its live WAL
-  consistently when backing up; do not copy only the database file while it is
-  being written.
-- Cloudflare uses one stable SQLite-backed Durable Object per service, with
-  `nodejs_compat` enabled. Initialize the service inside the object's
-  `blockConcurrencyWhile` and route all auth and bearer checks to that object.
-  Auth migrations are versioned independently of Worker/DO class migrations.
-  Append schema changes in `cloudflare/auth-schema.ts`; do not rewrite an
-  applied migration. The Worker does not import a Node `auth.sqlite` file.
+Route auth and bearer checks to the stable SQLite Durable Object named `auth-v1`.
+Grant operations and bearer checks are serialized to fence concurrent rotation,
+replay, and revocation. Bounded uploads and social-provider callbacks stay outside
+that critical section. Auth schema changes are versioned independently of Worker
+class declarations. Append changes in `cloudflare/auth-schema.ts`; do not rewrite
+an applied schema step.
 
 DCR accepts at most five HTTPS or native loopback HTTP redirect URIs, rejects
 credentials/fragments and remote JWKS metadata, limits bodies to 16 KiB and names
@@ -88,9 +78,7 @@ success/error redirects are fixed same-origin URLs.
 
 ## Verification
 
-`bunx vitest run test/auth` covers Node SQLite and a local workerd SQLite
-Durable Object with synthetic provider responses. It exercises Google ID token
-verification, GitHub sign-in through OAuth consent and PKCE, and refresh and
-revocation across Worker restarts. Live-provider deployment acceptance still
-requires correctly configured provider apps, HTTPS routing and environment
-configuration.
+`bunx vitest run test/auth` exercises Google ID token verification, GitHub
+sign-in through OAuth consent and PKCE, and refresh and revocation across local
+Worker restarts with synthetic provider responses. See the
+[deployment guide](../../docs/deployment.md#release-checks) for live checks.

@@ -6,9 +6,9 @@ import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import type { AccountDocument } from '../cloudflare/account-store.js';
 import { serializeFrontmatter } from '../src/store/frontmatter.js';
 import type { MemoryDetail } from '../src/store/memory-schema.js';
+import type { FixtureDocument } from './cloudflare-account-store-worker.js';
 
 const NOW = Date.UTC(2026, 0, 1);
 const DAY = 86_400_000;
@@ -89,32 +89,24 @@ afterAll(async () => {
 
 describe('SQLite account store in workerd', () => {
   test('persists all eight operations and retention across requests and a restart', async () => {
-    const record = {
-      id: 'mem_fixture',
-      title: 'Synthetic migrated lattice',
-      description: 'The fixture predates the configured retention window.',
-      type: 'other',
-      scope: globalScope,
-      provenance: { source: 'user_stated', verification: 'user_confirmed' },
-      status: 'active',
-      created_at: '2025-01-01T00:00:00Z',
-      updated_at: '2025-01-01T00:00:00Z',
-    };
-    const imported: AccountDocument[] = [
+    await step('alpha', 'writeConfig', {
+      memory_archive_after_days: 1,
+      memory_delete_after_days: 1,
+    });
+    const record = await step<{ id: string; path: string }>(
+      'alpha',
+      'createMemory',
       {
-        path: 'config.json',
-        contents: '{"memory_archive_after_days":1,"memory_delete_after_days":1}\n',
+        ...memory,
+        title: 'Synthetic lattice',
+        description: 'The fixture predates the configured retention window.',
+        body: 'Synthetic 🧪 lattice body.',
+        provenance: { source: 'user_stated', verification: 'user_confirmed' },
       },
-      {
-        path: 'memories/renamed lattice.md',
-        contents: serializeFrontmatter(record, 'Synthetic 🧪 lattice body.'),
-      },
-    ];
-    await step('alpha', 'import', imported);
-    expect(await step('alpha', 'documents')).toEqual(imported);
+      NOW - 2 * DAY,
+    );
     expect(await step('alpha', 'config')).toMatchObject({ memory_archive_after_days: 1 });
     expect(await search('alpha', 'lattice')).toMatchObject({ result_count: 1 });
-    expect((await invoke('alpha', 'import', [])).status).toBe(400);
 
     const project = await step<{ id: string }>('alpha', 'createProject', {
       name: 'Synthetic geometry',
@@ -143,7 +135,7 @@ describe('SQLite account store in workerd', () => {
       }),
     ).toMatchObject({ id: created.id, updated: true });
     expect(
-      (await step<AccountDocument[]>('alpha', 'documents')).map(({ path }) => path),
+      (await step<FixtureDocument[]>('alpha', 'documents')).map(({ path }) => path),
     ).not.toContain(`memories/${created.path.split('/').at(-1)}`);
     expect(await search('alpha', 'quaternion', scope)).toMatchObject({ result_count: 1 });
     expect(await step('alpha', 'getMemory', { id: created.id })).toMatchObject({
@@ -171,10 +163,10 @@ describe('SQLite account store in workerd', () => {
     await runtime.dispose();
     runtime = startRuntime();
     expect(await search('alpha', 'lattice')).toMatchObject({ result_count: 1 });
-    expect(await step<AccountDocument[]>('alpha', 'documents')).toEqual(
+    expect(await step<FixtureDocument[]>('alpha', 'documents')).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          path: imported[1]!.path,
+          path: `memories/${record.path.split('/').at(-1)}`,
           contents: expect.stringContaining('last_accessed_at: 2026-01-01T00:00:10Z'),
         }),
       ]),
@@ -188,7 +180,7 @@ describe('SQLite account store in workerd', () => {
     expect((await invoke('beta', 'getMemory', { id: record.id })).status).toBe(400);
   }, 30_000);
 
-  test('handles interruptions and enforces atomic capacity and import checks', async () => {
+  test('handles interruptions and enforces capacity atomically', async () => {
     const account = 'recovery';
     await step(account, 'createMemory', memory);
     const attempted = {
@@ -202,40 +194,51 @@ describe('SQLite account store in workerd', () => {
     runtime = startRuntime();
     expect(await search(account, 'xenolith')).toMatchObject({ result_count: 0 });
     expect((await invoke(account, 'overLimit', attempted)).status).toBe(400);
-    expect(await step<AccountDocument[]>(account, 'documents')).toHaveLength(1);
+    expect(await step<FixtureDocument[]>(account, 'documents')).toHaveLength(1);
     expect(await search(account, 'xenolith')).toMatchObject({ result_count: 0 });
     expect(await step(account, 'caughtToolError')).toBe(false);
     expect(await search(account, 'quaternion')).toMatchObject({ result_count: 1 });
     expect(await step(account, 'stageStaleScratch')).toBe(true);
     expect(await step(account, 'scratch')).toBe(true);
-
-    const safe = { path: 'config.json', contents: '{"logging_enabled":false}' };
-    expect(
-      (await invoke('import', 'import', [safe, { path: 'memories/../escape.md', contents: 'no' }]))
-        .status,
-    ).toBe(400);
-    expect((await invoke('import', 'import', [safe, safe])).status).toBe(400);
-    expect(await step('import', 'documents')).toEqual([]);
-    const imported = [
-      safe,
-      ...['.memento-document-0.md', 'x y.md', 'x%20y.md'].map((name) => ({
-        path: `memories/${name}`,
-        contents: `synthetic non-indexable markdown for ${name}`,
-      })),
-    ];
-    await step('import', 'import', imported);
-    await step('import', 'config');
-    const documents = await step<AccountDocument[]>('import', 'documents');
-    expect(documents).toHaveLength(imported.length);
-    expect(documents).toEqual(expect.arrayContaining(imported));
-    await step('initialized-empty', 'config');
-    expect((await invoke('initialized-empty', 'import', [safe])).status).toBe(400);
   }, 30_000);
+
+  test('round-trips existing filenames that would collide in the scratch filesystem', async () => {
+    const account = 'filename-aliases';
+    const id = 'mem_fixture';
+    const seeded = [
+      { path: 'memories/.memento-document-0.md', contents: 'Synthetic scratch-prefix collision.' },
+      {
+        path: 'memories/x y.md',
+        contents: serializeFrontmatter(
+          {
+            id,
+            title: 'Synthetic lattice',
+            description: 'A record under a manually renamed filename.',
+            type: 'other',
+            scope: globalScope,
+            provenance: { source: 'user_stated', verification: 'user_confirmed' },
+            status: 'active',
+            created_at: '2025-01-01T00:00:00Z',
+            updated_at: '2025-01-01T00:00:00Z',
+          },
+          'Synthetic 🧪 lattice body.',
+        ),
+      },
+      { path: 'memories/x%20y.md', contents: 'Synthetic URL-encoding collision.' },
+    ];
+    await step(account, 'seedDocuments', seeded);
+    expect(await search(account, 'lattice')).toMatchObject({ result_count: 1 });
+    expect(await step<FixtureDocument[]>(account, 'documents')).toEqual(seeded);
+    expect(await step(account, 'getMemory', { id })).toMatchObject({
+      id,
+      body: 'Synthetic 🧪 lattice body.',
+    });
+  });
 
   test('rolls back canonical changes if the final SQLite transaction fails', async () => {
     const account = 'failed-commit';
     await step(account, 'createMemory', memory);
-    const before = await step<AccountDocument[]>(account, 'documents');
+    const before = await step<FixtureDocument[]>(account, 'documents');
     const result = await invoke(account, 'rejectEventCommit', {
       ...memory,
       title: 'Synthetic xenolith',
@@ -256,7 +259,7 @@ describe('SQLite account store in workerd', () => {
     'recreates the derived index from canonical documents after %s',
     async (fault) => {
       await step(fault, 'createMemory', memory);
-      const before = await step<AccountDocument[]>(fault, 'documents');
+      const before = await step<FixtureDocument[]>(fault, 'documents');
       expect(await search(fault, 'quaternion')).toMatchObject({ result_count: 1 });
       await step(fault, fault);
       expect(await search(fault, 'quaternion')).toMatchObject({ result_count: 1 });
@@ -277,9 +280,7 @@ describe('SQLite account store in workerd', () => {
     expect(logs.at(-1)?.client_name).toBe('synthetic-client-8');
     const other = await step<{ client_name: string }[]>('other-logging', 'logs');
     expect(other.every((event) => event.client_name === 'different synthetic client')).toBe(true);
-    await step('logging-disabled', 'import', [
-      { path: 'config.json', contents: '{"logging_enabled":false}' },
-    ]);
+    await step('logging-disabled', 'writeConfig', { logging_enabled: false });
     await step('logging-disabled', 'logBatch', 'not logged');
     expect(await step('logging-disabled', 'logs')).toEqual([]);
   }, 30_000);

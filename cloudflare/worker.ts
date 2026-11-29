@@ -2,14 +2,8 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { createHttpApplication, handleMcp, unauthorizedMcp } from '../src/http.js';
-import {
-  readAccountDocuments,
-  replaceEmptyAccountDocuments,
-  withAccountStore,
-} from './account-store.js';
+import { withAccountStore } from './account-store.js';
 import { createWorkerAuthService } from './auth-service.js';
-import { importAuthSnapshot, markAuthIngressStarted } from './import-auth.js';
-import { validateAccountSnapshot } from './snapshot.js';
 
 export interface Env {
   MEMENTO_AUTH: DurableObjectNamespace<AuthObject>;
@@ -36,8 +30,6 @@ function authObject(env: Env) {
 
 export class AuthObject extends DurableObject<Env> {
   readonly #service;
-  #ingressStarted = false;
-  #importing = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -57,42 +49,21 @@ export class AuthObject extends DurableObject<Env> {
     );
   }
 
-  async #beginIngress() {
-    const service = await this.#service;
-    if (this.#importing) throw new Error('Auth import in progress');
-    if (!this.#ingressStarted) {
-      markAuthIngressStarted(this.ctx.storage);
-      this.#ingressStarted = true;
-    }
-    return service;
-  }
-
   async ready(): Promise<void> {
-    await this.#beginIngress();
+    await this.#service;
   }
 
   async handle(request: Request): Promise<Response> {
-    return (await this.#beginIngress()).handle(request);
+    return (await this.#service).handle(request);
   }
 
   async verify(authorization: string | null): Promise<{ accountId: string } | null> {
     if (!authorization) return null;
-    const service = await this.#beginIngress();
+    const service = await this.#service;
     const identity = await service.authenticate(
       new Request(`${publicOrigin(this.env)}/mcp`, { headers: { authorization } }),
     );
     return identity ? { accountId: identity.accountId } : null;
-  }
-
-  async importSnapshot(snapshot: unknown): Promise<true> {
-    await this.#service;
-    if (this.#importing || this.#ingressStarted) throw new Error('Auth import unavailable');
-    this.#importing = true;
-    try {
-      return await importAuthSnapshot(this.ctx.storage, snapshot, publicOrigin(this.env));
-    } finally {
-      this.#importing = false;
-    }
   }
 }
 
@@ -130,22 +101,6 @@ export class AccountObject extends DurableObject<Env> {
       return withAccountStore(this.ctx.storage, (store) =>
         handleMcp(request, store, authorize, identity.accountId),
       );
-    });
-  }
-
-  async importDocuments(documents: unknown): Promise<true> {
-    return this.#serialize<true>(async () => {
-      const expected = validateAccountSnapshot(documents);
-      await replaceEmptyAccountDocuments(this.ctx.storage, expected);
-      const actual = readAccountDocuments(this.ctx.storage);
-      const byPath = new Map(expected.map(({ path, contents }) => [path, contents]));
-      if (
-        actual.length !== expected.length ||
-        actual.some(({ path, contents }) => byPath.get(path) !== contents)
-      ) {
-        throw new Error('Account import verification failed');
-      }
-      return true;
     });
   }
 }

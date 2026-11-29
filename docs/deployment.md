@@ -1,142 +1,89 @@
-# Cloud deployment
+# Production deployment
 
-Production serves [MCP at the canonical endpoint](https://memento.destiner.io/mcp)
-from the `memento-cf-prod` Worker. The cutover is complete: production auth state
-and account documents are on the verified SQLite Durable Object namespaces.
-Authorized clients passed live read and search checks. The
-[migration runbook](cloudflare-migration.md) is a record of the one-way procedure,
-not a routine deployment step.
+The `memento-cf-prod` Cloudflare Worker serves [MCP](https://memento.destiner.io/mcp),
+sign-in, and account management at `https://memento.destiner.io`. The custom domain
+is the only public ingress; `workers.dev` and preview URLs are disabled.
 
-## Cloudflare: manual production deploys
+## Deploy manually
 
-The default [`wrangler.jsonc`](../wrangler.jsonc) targets `memento-cf-stage` and stays
-dark: no public routes, previews, or `workers.dev`. The dedicated
-[`wrangler.production.jsonc`](../wrangler.production.jsonc) targets only
-`memento-cf-prod` at `memento.destiner.io`, with previews and `workers.dev` disabled.
+Run `bun install --frozen-lockfile` and `bun run check` on the reviewed revision.
+Before deploying, confirm the intended Cloudflare account, Worker, custom domain,
+and existing SQLite Durable Object namespaces. Stop if they cannot be confirmed.
+Preserve the bindings, classes, and object names:
 
-Before using this command, confirm the authorized Cloudflare account and that the
-script named `memento-cf-prod` already serves the canonical domain using the exact
-SQLite Durable Object namespaces that received the verified import. If the verified
-script has another name, or the namespaces cannot be confirmed, stop. Matching
-binding names and migration tags do not carry data to a different script. Preserve
-`MEMENTO_AUTH` / `AuthObject` and `MEMENTO_ACCOUNTS` / `AccountObject`, the existing
-`v1` SQLite migration, and the stable object names (`auth-v1` and each account ID).
-Do not recreate the Worker, reset storage, or rename or move the namespaces.
+| Binding | Class | Object name |
+| --- | --- | --- |
+| `MEMENTO_AUTH` | `AuthObject` | `auth-v1` |
+| `MEMENTO_ACCOUNTS` | `AccountObject` | Verified Better Auth user ID |
 
-From the repo root with locked dependencies installed, an authorized operator
-deploys a reviewed revision explicitly:
+Keep the existing `v1` SQLite class declaration. Binding names and class tags do
+not transfer stored data to a different Worker or namespace. Do not recreate the
+Worker, reset its storage, or rename or move the namespaces.
+
+From the repository root, an authorized operator deploys explicitly:
 
 ```sh
 node_modules/.bin/wrangler deploy --config wrangler.production.jsonc --keep-vars
 ```
 
-No CI or automatic deploy should run this command. Keep the existing dashboard
-bindings on that same Worker: exact `MEMENTO_PUBLIC_ORIGIN`
-(`https://memento.destiner.io`), `AUTH_ALLOWED_EMAILS`, the existing
-`BETTER_AUTH_SECRET`, and configured Google and/or GitHub client ID/secret pairs.
-`--keep-vars` preserves dashboard variables; leave existing Worker secrets in place.
-Do not pass a secrets file to routine deploys, rotate credentials, change OAuth
-callbacks, or put values into source, argv, logs, or release artifacts. If a binding
-is missing or differs from the verified deployment, stop and resolve it privately
-with the owner before deploying.
+Use [`wrangler.production.jsonc`](../wrangler.production.jsonc) explicitly; do not
+deploy from the default config. CI runs repository checks only.
 
-Repository checks use synthetic data and do not establish real-data verification,
-production routing, OAuth continuity, or cutover completion.
+## Worker configuration
 
-## Render maintenance and recovery
+Keep `MEMENTO_PUBLIC_ORIGIN` set to exactly `https://memento.destiner.io` (no trailing
+slash). Set the following privately as Worker secrets:
 
-Render is a frozen, retained recovery copy, not a live service or failover target.
-Keep the existing service and disk intact. Its maintenance listener returns 200
-for GET/HEAD `/health` and 503 for everything else, including MCP and OAuth, without
-opening the data directory. Never run the Node application or importer against
-the retained disk, or attach the canonical hostname to Render.
+| Name | Purpose |
+| --- | --- |
+| `AUTH_ALLOWED_EMAILS` | Comma-separated exact verified addresses, not domains or wildcards. |
+| `BETTER_AUTH_SECRET` | Stable secret (at least 32 characters) used for auth state and confidential-client credentials. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in; configure both or leave both unset. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub sign-in; configure both or leave both unset. |
 
-[`render.yaml`](../render.yaml) disables Git-triggered deploys with
-[`autoDeployTrigger: 'off'`](https://render.com/docs/blueprint-spec#autodeploytrigger),
-declares only the maintenance listener, and does not claim the custom domain.
-Blueprint auto-sync is separate: keep it disabled, including for `main`. Do not
-sync or redeploy to apply this documentation or configuration change. Omitting
-the domain from the Blueprint is not a substitute for keeping the actual Render
-service detached from it.
+At least one provider pair is required. `--keep-vars` preserves dashboard variables;
+leave existing Worker secrets in place. A routine deploy does not change credentials
+or OAuth callbacks. If configuration is missing or unexpected, stop and resolve it
+with the owner. Never put private values in source, command arguments, logs, fixtures,
+or release artifacts.
 
-The retained disk is stale after Cloudflare traffic, including OAuth changes and
-memory access timestamps. Moving DNS back is not a data rollback. Any recovery
-or retirement requires separate owner approval; preserve the retained copy and
-keep Render in maintenance. There is no reverse sync.
-
-## Private configuration
-
-Use private Worker configuration for production. Preserve the exact canonical
-`MEMENTO_PUBLIC_ORIGIN` (no trailing slash or path), existing `BETTER_AUTH_SECRET`,
-`AUTH_ALLOWED_EMAILS` (comma-separated exact verified addresses, no wildcards),
-and complete Google and/or GitHub client ID/secret pairs. Leave unused pairs unset.
-The `.env.example` file is for Node development and uses placeholders; the
-Worker does not use `MEMENTO_DATA_DIR`, `PORT`, or `HOST`. Do not paste private
-configuration, tokens, or real memory exports into commits, issues, fixtures,
-build output, or logs.
-
-Changing the allowlist requires a restart/deploy. The replacement process checks
-current admission on sign-in, consent, refresh and every MCP request. Removing an
-email disables that user's access even with existing tokens. It does not delete
-their files. Do not rotate the Better Auth secret casually: it also protects
-provider state, browser sessions and confidential-client credentials.
-
-Configure callback URLs privately in your provider apps:
-
-- Google: `<origin>/api/auth/callback/google`
-- GitHub: `<origin>/api/auth/callback/github`
-
-Google requests OpenID/email/profile. GitHub requests `read:user user:email` and
-requires a verified allowlisted address. Automatic account linking is disabled;
-use the same provider for a given account. Different work/personal identities are
-separate accounts and storage. No provider tokens are persisted.
-
-If using a custom domain, change the canonical origin and provider callbacks
-before connecting clients. OAuth issuer/resource identifiers are origin-bound;
-changing origin requires clients to reconnect.
+Set the provider callback URLs to `https://memento.destiner.io/api/auth/callback/google`
+and/or `https://memento.destiner.io/api/auth/callback/github`. Use the same provider
+for a given account; automatic linking is disabled. Allowlist changes take effect
+when the updated Worker configuration is active. Removing an address blocks access
+even with existing tokens; it does not delete account data.
 
 ## MCP authorization
 
-Endpoint/resource: `<origin>/mcp`. Issuer: `<origin>/api/auth`.
+The OAuth issuer is `https://memento.destiner.io/api/auth`; the resource is
+`https://memento.destiner.io/mcp`. Discovery is available at
+`/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-authorization-server/api/auth`.
 
-Discovery is available at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-authorization-server/api/auth`. The service uses authorization
-code + S256 PKCE and rotating refresh tokens, with `mcp` and optional
-`offline_access` scopes. Token requests must include the exact MCP resource.
-Browser cookies never authorize MCP. Each consent grants all existing memory and
-project tools for that account—no per-tool permissions or shared banks.
+Clients use authorization code with S256 PKCE, scope `mcp` and optional
+`offline_access` for rotating refresh tokens. Token requests must include the exact
+resource URI. Browser cookies never authorize MCP; consent grants the client all
+memory and project tools for that account. Revoke clients from the account page;
+browser sign-out is not revocation. See [auth constraints](../src/auth/README.md).
 
-The account page lists authorizations and offers revocation. Signing out of the
-browser is distinct from revoking a client. See
-[auth implementation constraints](../src/auth/README.md) for lifetimes, registration
-limits and security boundaries.
+MCP uses stateless Streamable HTTP with JSON responses and a 1 MiB request body
+limit. There are no GET/SSE streams or DELETE session endpoints.
 
-Streamable HTTP is stateless JSON request/response. There are no durable MCP
-sessions, GET/SSE streams, or DELETE session endpoints. Clients should reconnect
-following a deploy. Request bodies are capped at 1 MiB, with bounded global and
-per-account concurrency. Do not enable permissive CORS.
+## Release checks
 
-## Acceptance checklist
+Repository tests use synthetic identities and mocked providers. After deploying,
+an authorized operator should:
 
-Use this checklist when validating a release or a new deployment:
+1. Confirm `GET /health` returns 200 and unauthenticated `POST /mcp` returns 401
+   with protected-resource discovery in `WWW-Authenticate`.
+2. Confirm existing authorized clients can still read and search known records.
+   Test fresh sign-in with each configured provider, then verify OAuth consent
+   with PKCE and token refresh using a designated test client and account.
+3. With test accounts, verify that two clients for the same account share a
+   test write, a second account cannot read or search for it, and revoking the
+   test client blocks subsequent calls.
+4. Check that operational logs expose no private content or credentials.
 
-1. Confirm `/health` is 200 only after auth initialization succeeds.
-2. Confirm unauthenticated `/mcp` returns 401 with protected-resource metadata.
-3. Complete real Google/GitHub sign-in and a client's OAuth/PKCE flow.
-4. Verify successful read and search responses through an authorized client.
-   Use server-side evidence where available, not a claimed tool call in an agent transcript.
-5. Connect a second client/VM to the same account; verify shared reads/writes.
-6. Connect the other account; verify it cannot read/search guessed IDs from the first.
-7. Revoke a client; verify subsequent calls fail. Reauthorize explicitly.
-8. After a reviewed deploy, confirm auth state and account documents persist.
-9. Check logs contain no private body, query, email allowlist, credential or token.
-
-Automated tests use fixture identities and mocked vendor responses. They do not
-replace live provider/client/deployment acceptance.
-
-## Durability boundary
-
-SQLite Durable Object storage preserves auth state and documents across normal
-Worker deploys; it is not a backup or recovery system. Retention still runs
-before search: defaults are 90 days to archive and another 90 days to delete.
-Configure account retention deliberately if longer preservation is needed.
+Auth state and account documents persist across normal deploys. Durable Object
+storage is not a backup. See [account storage](../cloudflare/account-store.md) and
+[retention policy](memory-policy.md#10-status).

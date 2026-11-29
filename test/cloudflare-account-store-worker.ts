@@ -5,12 +5,7 @@ import type {
   Request,
 } from '@cloudflare/workers-types';
 
-import {
-  readAccountDocuments,
-  replaceEmptyAccountDocuments,
-  withAccountStore,
-  type AccountDocument,
-} from '../cloudflare/account-store.js';
+import { withAccountStore } from '../cloudflare/account-store.js';
 import { createLogger } from '../src/logging/logger.js';
 import { archiveMemory } from '../src/store/memory-archive.js';
 import { createMemory } from '../src/store/memory-create.js';
@@ -21,6 +16,8 @@ import { updateMemory } from '../src/store/memory-update.js';
 import { createProject } from '../src/store/project-create.js';
 import { resolveProject } from '../src/store/project-resolve.js';
 import { updateProject } from '../src/store/project-update.js';
+
+export type FixtureDocument = { path: string; contents: string };
 
 const STALE_ID = 'c14367b0-a08e-40f8-99e3-e2f7171e886d';
 const STALE_DIR = `/tmp/memento-account-${STALE_ID}`;
@@ -47,9 +44,26 @@ export class TestAccount {
       now?: number;
     };
     try {
-      if (action === 'documents') return Response.json(readAccountDocuments(storage));
-      if (action === 'import') {
-        await replaceEmptyAccountDocuments(storage, args as AccountDocument[]);
+      if (action === 'documents') {
+        return Response.json(
+          storage.sql
+            .exec<FixtureDocument>('SELECT path, contents FROM account_documents ORDER BY path')
+            .toArray(),
+        );
+      }
+      if (action === 'seedDocuments') {
+        await withAccountStore(storage, async () => {});
+        storage.transactionSync(() => {
+          for (const { path, contents } of args as FixtureDocument[]) {
+            storage.sql.exec(
+              'INSERT INTO account_documents (path, contents) VALUES (?, ?)',
+              path,
+              contents,
+            );
+          }
+          storage.sql.exec('UPDATE account_store_state SET clean_index_version = NULL');
+        });
+        await storage.sync();
         return Response.json(true);
       }
       if (action === 'logs') {
@@ -116,6 +130,9 @@ export class TestAccount {
                 });
               case 'config':
                 return config;
+              case 'writeConfig':
+                await writeFile(`${paths.home}/config.json`, JSON.stringify(args));
+                return true;
               case 'failAfterCreate':
                 await createMemory(args, options);
                 throw new Error('Synthetic interruption after write and index update.');

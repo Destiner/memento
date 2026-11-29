@@ -6,22 +6,25 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { AccountStores } from '../src/accounts.js';
 import type { AuthService } from '../src/auth/index.js';
-import { createApplication } from '../src/http.js';
+import { loadConfig } from '../src/config.js';
+import { createHttpApplication, handleMcp } from '../src/http.js';
 import { bufferRequest } from '../src/request-body.js';
+import { openStore, type StoreContext } from '../src/store/context.js';
 
 const origin = 'https://memento.example.com';
 let home: string;
-let accounts: AccountStores;
-let app: ReturnType<typeof createApplication>;
+const stores = new Map<string, StoreContext>();
+let app: ReturnType<typeof createHttpApplication>;
 let admitted: Set<string>;
 const clients: Client[] = [];
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'memento-http-'));
-  accounts = new AccountStores(home);
   admitted = new Set(['work', 'personal']);
+  for (const account of admitted) {
+    stores.set(account, await openStore(loadConfig(join(home, account))));
+  }
   const auth: AuthService = {
     authenticate: vi.fn(async (request) => {
       const token = request.headers.get('authorization')?.replace('Bearer ', '');
@@ -32,12 +35,17 @@ beforeEach(async () => {
     handle: vi.fn(async () => new Response('auth route')),
     close: async () => undefined,
   };
-  app = createApplication({ origin, auth, accounts });
+  app = createHttpApplication({
+    origin,
+    auth,
+    dispatch: (accountId, request) =>
+      handleMcp(request, stores.get(accountId)!, () => auth.authenticate(request), accountId),
+  });
 });
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
-  await app.drain();
-  await accounts.close();
+  await Promise.all([...stores.values()].map((store) => store.close()));
+  stores.clear();
   await rm(home, { recursive: true, force: true });
 });
 async function connect(token: string) {
@@ -52,17 +60,18 @@ async function connect(token: string) {
   return client;
 }
 
-test('admits uploads before buffering and includes them in shutdown draining', async () => {
-  app = createApplication({
+test('admits uploads before buffering and recovers when they finish', async () => {
+  app = createHttpApplication({
     origin,
-    accounts,
     auth: {
       authenticate: async () => null,
-      close: async () => undefined,
       handle: async (request) => {
         await bufferRequest(request, 16384);
         return new Response('done');
       },
+    },
+    dispatch: async () => {
+      throw new Error('Unexpected MCP request');
     },
   });
   const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -83,16 +92,13 @@ test('admits uploads before buffering and includes them in shutdown draining', a
   expect(
     (await app.fetch(new Request(`${origin}/upload`, { method: 'POST', body: '{}' }))).status,
   ).toBe(503);
-  let finished = false;
-  const draining = app.drain().then(() => {
-    finished = true;
-  });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(finished).toBe(false);
   for (const controller of controllers) controller.close();
-  await Promise.all(uploads);
-  await draining;
-  expect(finished).toBe(true);
+  expect((await Promise.all(uploads)).map((response) => response.status)).toEqual(
+    Array(64).fill(200),
+  );
+  expect(
+    (await app.fetch(new Request(`${origin}/upload`, { method: 'POST', body: '{}' }))).status,
+  ).toBe(200);
 });
 
 test('health is public; MCP requires a bearer, never browser cookies', async () => {
@@ -150,10 +156,11 @@ test('actual SDK HTTP calls stay account-isolated, survive disconnect and emit t
     arguments: { query: 'deployment', scope: { kind: 'global' } },
   });
   expect(empty.structuredContent?.result_count).toBe(0);
-  const files = await readdir(join(home, 'accounts/work/logs'));
-  const logs = (
-    await Promise.all(files.map((file) => readFile(join(home, 'accounts/work/logs', file), 'utf8')))
-  ).join('');
+  const logsDir = join(home, 'work/logs');
+  const files = await readdir(logsDir);
+  const logs = (await Promise.all(files.map((file) => readFile(join(logsDir, file), 'utf8')))).join(
+    '',
+  );
   expect(logs).toContain('create_memory');
   expect(logs).not.toContain('file-owned remote memory');
 });
@@ -173,7 +180,7 @@ test('stateless HTTP has no GET stream or DELETE sessions', async () => {
   }
 });
 
-test('limits request bodies and drains before shutdown', async () => {
+test('limits request bodies', async () => {
   const result = await app.fetch(
     new Request(`${origin}/mcp`, {
       method: 'POST',
@@ -182,7 +189,4 @@ test('limits request bodies and drains before shutdown', async () => {
     }),
   );
   expect(result.status).toBe(413);
-  await app.drain();
-  expect((await app.fetch(new Request(`${origin}/health`))).status).toBe(503);
-  expect((await app.fetch(new Request(`${origin}/`))).status).toBe(503);
 });
