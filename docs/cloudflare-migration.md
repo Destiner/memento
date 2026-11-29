@@ -1,5 +1,10 @@
 # Render → Cloudflare migration
 
+The production cutover is complete. This runbook records the migration procedure;
+for ongoing operation see [Cloud deployment](deployment.md). Do not rerun the
+operator against production, resume Render writes, or move the canonical hostname
+back to Render.
+
 This is an owner-approved, one-way cutover, not a backup or sync system. Keep the
 canonical HTTPS origin (including its exact spelling), Better Auth secret, admission
 rules and provider configuration unchanged. The source and destination must **never
@@ -222,7 +227,7 @@ route or substitute a `workers.dev` URL as the OAuth issuer.
   new independently confirmed pristine target for any approved rerun. Do not delete
   the claim to force a retry, resume by account, reset namespace bindings by guess,
   or attempt merge/overwrite. Partial writes cannot be rolled back across DOs.
-- **Return to Render before any destination traffic:** disarm/delete the operator,
+- **Pre-release abort only (no longer applicable to production):** disarm/delete the operator,
   ensure main target remains dark and no concurrent invocation can release it; restore
   original Render start command/config, DNS if changed, and validate service health
   and clients before resuming reliance on it. Preserve the source disk and start
@@ -236,8 +241,8 @@ route or substitute a `workers.dev` URL as the OAuth issuer.
   policy. Delete the dedicated bucket if unused; revoke any temporary credentials.
   Dispose of local plaintext, private key copies and temporary Render exports per
   retention policy (on SSD/cloud storage, deletion is not proof of erasure; use
-  encrypted storage/key disposal). Remove maintenance mode and retire the Render
-  service/disk only after a separately approved rollback/retention window. Verify no
+  encrypted storage/key disposal). Keep Render in maintenance while it is retained;
+  retirement requires separate owner approval after the retention window. Verify no
   abandoned target resources remain and keep an auditable non-sensitive disposition.
 
 Budget for concurrent Render service/disk plus destination Workers and SQLite Durable

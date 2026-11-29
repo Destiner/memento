@@ -10,19 +10,10 @@ constraints, and workflow quirks. It is not a task tracker or a secret manager.
 
 ## Architecture
 
-One Node service on Render serves MCP, login, and account management. A persistent
-disk holds the authoritative auth database and a separate store per account:
-
-```text
-MEMENTO_DATA_DIR/
-  auth.sqlite                 # identities, sessions, OAuth authorizations
-  accounts/<account-id>/
-    memories/                 # authoritative Markdown records
-    projects/                 # authoritative Markdown records
-    index/                    # rebuildable SQLite FTS5 index
-    config.json               # optional account retention/search settings
-    logs/                     # content-free tool telemetry
-```
+The production Cloudflare Worker serves MCP, login, and account management at
+`https://memento.destiner.io`. SQLite Durable Objects persist auth state and
+isolate each account's Markdown documents and configuration. Search indexes are
+derived and rebuildable.
 
 Google/GitHub sign-in admits only verified addresses from the private
 `AUTH_ALLOWED_EMAILS` environment variable. Separate work/personal accounts have
@@ -35,8 +26,8 @@ behavior are preserved. See [memory policy](docs/memory-policy.md) and
 
 ## Connect an agent
 
-1. Open your deployment URL and sign in with an allowlisted account.
-2. Add `https://<your-service>/mcp` as a **remote Streamable HTTP MCP server** in
+1. Open `https://memento.destiner.io` and sign in with an allowlisted account.
+2. Add `https://memento.destiner.io/mcp` as a **remote Streamable HTTP MCP server** in
    your client. Use its OAuth connection flow; authorize the intended account.
 3. Repeat on another VM using the same account to access the same memories.
 
@@ -47,7 +38,7 @@ Client configuration syntax varies. For clients accepting this JSON shape:
   "mcpServers": {
     "memento": {
       "type": "http",
-      "url": "https://memento.example.com/mcp"
+      "url": "https://memento.destiner.io/mcp"
     }
   }
 }
@@ -64,14 +55,12 @@ know when to search and capture memory.
 
 ## Deploy and migrate
 
-[Deployment guide](docs/deployment.md) covers Render configuration, private
-credentials, provider callbacks, verification, and one-way import of an existing
-Markdown store. `render.yaml` defines **one paid service with one persistent disk**.
-No real email addresses or credentials belong in this public repository.
-
-Disk-backed Render services have brief deployment downtime and cannot scale to
-multiple instances. Data persists across restarts/deploys only beneath the mount.
-There is no backup or recovery system implemented by Memento.
+[Deployment guide](docs/deployment.md) covers manual Cloudflare production
+deploys, private configuration, and verification. The [migration runbook](docs/cloudflare-migration.md)
+documents the completed one-way cutover. Render is a frozen, maintenance-only
+recovery copy: it must not run the Memento application, write to the retained disk,
+or take over the production hostname. There is no reverse sync or built-in backup
+system. No real email addresses or credentials belong in this public repository.
 
 ## Retention and privacy
 
@@ -93,9 +82,9 @@ are environment-only. Provider access/refresh tokens are not retained.
 
 ## Development
 
-Node >=22.16 supports the core SQLite FTS5 engine; production and CI pin Node
-24.22.1. Bun 1.4.4 manages dependencies and scripts. The server runs on **Node**,
-not Bun (`node:sqlite` is required).
+Node >=22.16 supports the core SQLite FTS5 engine; CI pins Node 24.22.1.
+Bun 1.4.4 manages dependencies and scripts. Production runs on Cloudflare Workers;
+the development HTTP server runs on **Node**, not Bun (`node:sqlite` is required).
 
 ```sh
 bun install --frozen-lockfile

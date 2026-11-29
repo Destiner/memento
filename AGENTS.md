@@ -30,7 +30,7 @@ Cloud-only, account-isolated memory layer for coding agents, exposed over authen
 ## Structure
 
 - `/src` - HTTP service, tools, account stores; `/src/auth` owns OAuth/social login
-- `docs/deployment.md` - Render setup, auth boundary, one-way import and operating constraints
+- `docs/deployment.md` - Manual Cloudflare deploys, auth boundary, and Render retention constraints
 - `/src/policy` - The instruction surfaces, assembled from `docs/memory-policy.md` as data (`blocks.ts`): server instructions, the AGENTS.md fragment, and both tool-description sets. Print either prose surface with `memento instructions [--server]`
 - `/src/variants` - `MEMENTO_VARIANT` registry: context-engineering knob bundles (descriptions/instructions/nudges); `shipped-v2` is the production default, `plain` is the experimental floor
 - `/test` - Vitest specs and fixtures
@@ -41,12 +41,12 @@ Cloud-only, account-isolated memory layer for coding agents, exposed over authen
 ## Patterns
 
 - Public repository: never commit real allowlist emails, credentials, tokens, private exports or environment files. Use environment-only secrets and synthetic test identities.
-- One Render process/disk, no local product mode or sync. Resolve storage only from verified account identity; recheck bearer authority per request and before queued tool dispatch. Browser sessions do not authenticate MCP.
-- Disk is runtime-only: initialize auth before readiness, never in build/predeploy. Serving/import share an exclusive runtime lock. See `docs/deployment.md` before infrastructure changes.
+- Production uses Cloudflare SQLite Durable Objects and manual deploys. Render is maintenance-only: never start Memento against the retained disk or claim the canonical domain. See `docs/deployment.md` before infrastructure changes.
+- No local product mode or sync. Resolve storage only from verified account identity; recheck bearer authority per request and before queued tool dispatch. Browser sessions do not authenticate MCP.
 - Keep docs focused on current behavior and operating constraints, not historical reports or completed plans. Retain evaluation data only when it serves ongoing tests.
 - Markdown files are the authoritative store; the SQLite index is derived and must be rebuildable from `memories/*.md`.
 - The store is human-editable: nothing may assume filenames follow the `<id>-slug.md` convention (`get_memory` falls back to front-matter ids — a renamed file must keep working).
-- The server CANNOT run under `bun run` (`node:sqlite` is not implemented in Bun); it runs under Node (`node dist/main.js`). Tests pass under `bun run test` only because vitest itself runs on Node.
+- The development HTTP server CANNOT run under `bun run` (`node:sqlite` is not implemented in Bun); it runs under Node (`node dist/main.js`). Tests pass under `bun run test` only because vitest itself runs on Node.
 - Retrospective measurement changes must bump `RETROSPECTIVE_PIPELINE_VERSION`; prompt-only changes also bump the affected prompt version, and output-shape changes bump `EVALUATOR_SCHEMA_VERSION`.
 
 ## Harness rules (read `docs/harness-spec.md` before touching experiments)
