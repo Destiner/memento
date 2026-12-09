@@ -5,7 +5,8 @@ import type {
   Request,
 } from '@cloudflare/workers-types';
 
-import { withAccountStore } from '../cloudflare/account-store.js';
+import { readAccountUsage, withAccountStore } from '../cloudflare/account-store.js';
+import type { ToolEventFields } from '../src/logging/events.js';
 import { createLogger } from '../src/logging/logger.js';
 import { archiveMemory } from '../src/store/memory-archive.js';
 import { createMemory } from '../src/store/memory-create.js';
@@ -44,6 +45,19 @@ export class TestAccount {
       now?: number;
     };
     try {
+      if (action === 'usage') return Response.json(readAccountUsage(storage, now));
+      if (action === 'seedLegacyEvents') {
+        storage.sql.exec(`CREATE TABLE account_tool_events (
+          sequence INTEGER PRIMARY KEY, filename TEXT NOT NULL, line TEXT NOT NULL
+        )`);
+        for (const line of args as string[]) {
+          storage.sql.exec(
+            "INSERT INTO account_tool_events (filename, line) VALUES ('fixture', ?)",
+            line,
+          );
+        }
+        return Response.json(true);
+      }
       if (action === 'documents') {
         return Response.json(
           storage.sql
@@ -143,7 +157,8 @@ export class TestAccount {
               case 'scratch':
                 return !(await exists(STALE_DIR));
               case 'rejectEventCommit':
-              case 'logBatch': {
+              case 'logBatch':
+              case 'logUsage': {
                 const logger = createLogger({
                   logsDir: paths.logs,
                   enabled: config.logging_enabled,
@@ -152,10 +167,20 @@ export class TestAccount {
                   variant: 'test',
                   sessionId: 'test',
                   client: () => ({ name: String(args) }),
+                  now: action === 'logUsage' && now !== undefined ? () => now : undefined,
                 });
+                if (action === 'logUsage') {
+                  for (const fields of args as ToolEventFields[]) await logger.log(fields);
+                  return true;
+                }
                 if (action === 'rejectEventCommit') {
                   const created = await createMemory(args, options);
-                  await logger.log({ tool: 'create_memory', outcome: 'success', latency_ms: 1 });
+                  await logger.log({
+                    tool: 'create_memory',
+                    outcome: 'success',
+                    result_outcome: 'created',
+                    latency_ms: 1,
+                  });
                   return created;
                 }
                 for (let i = 0; i < 40; i++) {

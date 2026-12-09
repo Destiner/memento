@@ -251,6 +251,11 @@ describe('SQLite account store in workerd', () => {
     });
     expect(await step(account, 'documents')).toEqual(before);
     expect(await step(account, 'logs')).toEqual([]);
+    expect(await step(account, 'usage', undefined, Date.now())).toEqual({
+      searches: 0,
+      reads: 0,
+      writes: 0,
+    });
     expect(await search(account, 'xenolith')).toMatchObject({ result_count: 0 });
     expect(await search(account, 'quaternion')).toMatchObject({ result_count: 1 });
   });
@@ -266,6 +271,49 @@ describe('SQLite account store in workerd', () => {
       expect(await step(fault, 'documents')).toEqual(before);
     },
   );
+
+  test('counts only successful memory usage in the trailing window and seeds retained history once', async () => {
+    const account = 'usage-window';
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const event = (tool: string, outcome = 'success', result_outcome?: string) => ({
+      tool,
+      outcome,
+      result_outcome,
+      latency_ms: 1,
+    });
+    const format = (timestamp: number, fields: ReturnType<typeof event>) =>
+      JSON.stringify({ ...fields, timestamp: new Date(timestamp).toISOString() });
+    const cutoff = now - 7 * DAY;
+    await step(account, 'seedLegacyEvents', [
+      format(cutoff - 1000, event('get_memory')),
+      format(cutoff, event('get_memory')),
+      '{not-json}',
+    ]);
+    const totals = (at: number) => step(account, 'usage', undefined, at);
+    expect(await totals(now)).toEqual({ searches: 0, reads: 1, writes: 0 });
+    expect(await totals(now)).toEqual({ searches: 0, reads: 1, writes: 0 });
+    await step(
+      account,
+      'logUsage',
+      [
+        { ...event('search_memories'), result_count: 0 },
+        event('search_memories', 'error'),
+        event('get_memory'),
+        event('get_memory', 'error'),
+        event('create_memory', 'success', 'created'),
+        event('create_memory', 'success', 'duplicate_candidates'),
+        event('update_memory'),
+        event('archive_memory'),
+        event('archive_memory', 'error'),
+        event('create_project', 'success', 'created'),
+      ],
+      now,
+    );
+    expect(await totals(now)).toEqual({ searches: 1, reads: 2, writes: 3 });
+    expect(await totals(now + 1000)).toEqual({ searches: 1, reads: 1, writes: 3 });
+    expect(await totals(now + 7 * DAY + 1000)).toEqual({ searches: 0, reads: 0, writes: 0 });
+    expect(await totals(now)).toEqual({ searches: 0, reads: 0, writes: 0 });
+  });
 
   test('keeps bounded events in the originating account', async () => {
     for (let batch = 0; batch < 9; batch++) {
@@ -283,5 +331,15 @@ describe('SQLite account store in workerd', () => {
     await step('logging-disabled', 'writeConfig', { logging_enabled: false });
     await step('logging-disabled', 'logBatch', 'not logged');
     expect(await step('logging-disabled', 'logs')).toEqual([]);
+    expect(await step('logging', 'usage', undefined, Date.now())).toEqual({
+      searches: 0,
+      reads: 360,
+      writes: 0,
+    });
+    expect(await step('logging-disabled', 'usage', undefined, Date.now())).toEqual({
+      searches: 0,
+      reads: 40,
+      writes: 0,
+    });
   }, 30_000);
 });

@@ -426,6 +426,41 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
       });
     expect((await search(reader)).structuredContent).toMatchObject({ result_count: 2 });
     expect((await search(stranger)).structuredContent).toMatchObject({ result_count: 0 });
+    const dashboard = async (account: typeof owner, ignoredAccount: typeof other) => {
+      const response = status(
+        await dispatch(`/?accountId=${ignoredAccount.id}`, {
+          headers: { cookie: account.cookie, 'x-memento-account-id': ignoredAccount.id },
+        }),
+        200,
+      );
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      return response.text();
+    };
+    const ownerDashboard = await dashboard(owner, other);
+    for (const label of [
+      'Last 7 days',
+      'Searches: 1',
+      'Reads: 2',
+      'Writes: 2',
+      'Connected clients',
+    ]) {
+      expect(ownerDashboard).toContain(label);
+    }
+    for (const privateData of ['Spacecraft attitude', 'Quaternions avoid gimbal lock.', ...ids]) {
+      expect(ownerDashboard).not.toContain(privateData);
+    }
+    const otherDashboard = await dashboard(other, owner);
+    for (const label of ['Last 7 days', 'Searches: 1', 'Reads: 0', 'Writes: 0']) {
+      expect(otherDashboard).toContain(label);
+    }
+    const signedOutDashboard = await status(
+      await dispatch('/', {
+        headers: { authorization: `Bearer ${owner.token}` },
+      }),
+      200,
+    ).text();
+    expect(signedOutDashboard).toContain('Sign in');
+    expect(signedOutDashboard).not.toContain('Last 7 days');
     const grants = (await status(
       await dispatch('/api/auth/oauth2/get-consents', { headers: { cookie: owner.cookie } }),
       200,
