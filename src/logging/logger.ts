@@ -3,7 +3,7 @@
 // Instrumentation must never degrade the tool it observes: every write is
 // fire-and-forget and swallows its own errors, so a full disk or a permission
 // problem can slow metrics but never fail a create/search/get. When
-// `logging_enabled` is false the logger is an inert no-op. Records are appended
+// `logging_enabled` is false diagnostic records are skipped. Records are appended
 // to a date-partitioned file under the logs directory; appends are line-atomic
 // for the small records we write.
 
@@ -33,43 +33,46 @@ export interface LoggerOptions {
   now?: () => number;
 }
 
-const accountEvents = new AsyncLocalStorage<{
+type AccountEvents = {
   logsDir: string;
   append: (filename: string, line: string) => void;
-}>();
+  recordUsage: (fields: ToolEventFields, now: number) => void;
+};
 
-export function withAccountEventLog<T>(
-  logsDir: string,
-  append: (filename: string, line: string) => void,
-  operation: () => T,
-): T {
-  return accountEvents.run({ logsDir, append }, operation);
+const accountEvents = new AsyncLocalStorage<AccountEvents>();
+
+export function withAccountEventLog<T>(events: AccountEvents, operation: () => T): T {
+  return accountEvents.run(events, operation);
 }
 
 const NOOP_LOGGER: EventLogger = { log: () => Promise.resolve() };
 
 export function createLogger(options: LoggerOptions): EventLogger {
-  if (!options.enabled) {
+  const context = accountEvents.getStore();
+  const account = context?.logsDir === options.logsDir ? context : undefined;
+  if (!options.enabled && !account) {
     return NOOP_LOGGER;
   }
 
   const now = options.now ?? Date.now;
-  const account = accountEvents.getStore();
 
   return {
     async log(fields) {
       try {
+        const timestamp = now();
+        account?.recordUsage(fields, timestamp);
+        if (!options.enabled) return;
         const event = buildEvent(fields, {
           serverVersion: options.serverVersion,
           policyVersion: options.policyVersion,
           variant: options.variant,
           sessionId: options.sessionId,
           client: options.client?.(),
-          now: now(),
+          now: timestamp,
         });
         const filename = logFilename(event.timestamp);
         const line = JSON.stringify(event) + '\n';
-        if (account?.logsDir === options.logsDir) {
+        if (account) {
           account.append(filename, line);
           return;
         }

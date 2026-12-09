@@ -15,6 +15,7 @@ export interface AuthServiceOptions {
   googleClientSecret?: string;
   githubClientId?: string;
   githubClientSecret?: string;
+  readUsage?: (accountId: string) => Promise<{ searches: number; reads: number; writes: number }>;
 }
 export interface AuthIdentity {
   accountId: string;
@@ -421,8 +422,12 @@ export async function createAuthServiceWithBackend(
           model: 'oauthConsent',
           where: [{ field: 'userId', value: session.user.id }],
         });
+        const usage = await options.readUsage?.(session.user.id);
+        const usageSection = usage
+          ? `<section aria-labelledby="usage-heading"><h2 id="usage-heading">Usage — Last 7 days</h2><ul><li>Searches: ${usage.searches}</li><li>Reads: ${usage.reads}</li><li>Writes: ${usage.writes}</li></ul></section>`
+          : '';
         return page(
-          `<p>${escapeHtml(session.user.email)}</p><p>Account <code>${escapeHtml(session.user.id)}</code></p><p>Connect your MCP client to <code>${escapeHtml(resource)}</code>.</p><h2>Connected clients</h2>${consents.length ? `<ul>${consents.map((c) => `<li>${escapeHtml(c.clientId)} <button data-revoke="${escapeHtml(c.id)}">Revoke access</button></li>`).join('')}</ul>` : '<p>No connected clients.</p>'}<button data-signout="yes">Sign out</button>`,
+          `<p>${escapeHtml(session.user.email)}</p><p>Account <code>${escapeHtml(session.user.id)}</code></p><p>Connect your MCP client to <code>${escapeHtml(resource)}</code>.</p>${usageSection}<h2>Connected clients</h2>${consents.length ? `<ul>${consents.map((c) => `<li>${escapeHtml(c.clientId)} <button data-revoke="${escapeHtml(c.id)}">Revoke access</button></li>`).join('')}</ul>` : '<p>No connected clients.</p>'}<button data-signout="yes">Sign out</button>`,
         );
       }
       if (p === '/oauth/revoke' && request.method === 'POST') {

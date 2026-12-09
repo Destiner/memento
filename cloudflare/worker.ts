@@ -2,7 +2,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { createHttpApplication, handleMcp, unauthorizedMcp } from '../src/http.js';
-import { withAccountStore } from './account-store.js';
+import { readAccountUsage, withAccountStore } from './account-store.js';
 import { createWorkerAuthService } from './auth-service.js';
 
 export interface Env {
@@ -24,6 +24,10 @@ function publicOrigin(env: Env): string {
   return origin;
 }
 
+function accountObject(env: Env, accountId: string) {
+  return env.MEMENTO_ACCOUNTS.get(env.MEMENTO_ACCOUNTS.idFromName(accountId));
+}
+
 function authObject(env: Env) {
   return env.MEMENTO_AUTH.get(env.MEMENTO_AUTH.idFromName('auth-v1'));
 }
@@ -43,6 +47,7 @@ export class AuthObject extends DurableObject<Env> {
           googleClientSecret: env.GOOGLE_CLIENT_SECRET?.trim() || undefined,
           githubClientId: env.GITHUB_CLIENT_ID?.trim() || undefined,
           githubClientSecret: env.GITHUB_CLIENT_SECRET?.trim() || undefined,
+          readUsage: (accountId) => accountObject(env, accountId).usage(),
         },
         ctx.storage,
       ),
@@ -84,6 +89,10 @@ export class AccountObject extends DurableObject<Env> {
     }
   }
 
+  async usage() {
+    return readAccountUsage(this.ctx.storage);
+  }
+
   async mcp(request: Request): Promise<Response> {
     if (this.#pending >= ACCOUNT_REQUEST_LIMIT) {
       return Response.json({ error: 'busy' }, { status: 429, headers: { 'Retry-After': '1' } });
@@ -114,8 +123,7 @@ function createWorkerApplication(env: Env) {
       authenticate: (request) => authObject(env).verify(request.headers.get('authorization')),
     },
     ready: () => authObject(env).ready(),
-    dispatch: (accountId, request) =>
-      env.MEMENTO_ACCOUNTS.get(env.MEMENTO_ACCOUNTS.idFromName(accountId)).mcp(request),
+    dispatch: (accountId, request) => accountObject(env, accountId).mcp(request),
   });
 }
 

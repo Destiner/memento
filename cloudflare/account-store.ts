@@ -5,6 +5,7 @@ import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises
 import { join } from 'node:path';
 
 import { loadConfig } from '../src/config.js';
+import type { ToolEventFields } from '../src/logging/events.js';
 import { withAccountEventLog } from '../src/logging/logger.js';
 import { StoreContext } from '../src/store/context.js';
 import { INDEX_SCHEMA_VERSION } from '../src/store/index-schema.js';
@@ -180,6 +181,94 @@ function writeEvents(storage: DurableObjectStorage, events: EventLine[]): void {
   );
 }
 
+const USAGE_WINDOW_SECONDS = 7 * 24 * 60 * 60;
+const usageSecond = (now: number) => Math.floor(now / 1000);
+
+type UsageTotals = { searches: number; reads: number; writes: number };
+type UsageBuckets = Map<number, UsageTotals>;
+
+function recordUsage(buckets: UsageBuckets, event: Partial<ToolEventFields>, second: number): void {
+  if (!Number.isFinite(second) || event.outcome !== 'success') return;
+  let category: keyof UsageTotals;
+  switch (event.tool) {
+    case 'search_memories':
+      category = 'searches';
+      break;
+    case 'get_memory':
+      category = 'reads';
+      break;
+    case 'create_memory':
+      if (event.result_outcome !== 'created') return;
+      category = 'writes';
+      break;
+    case 'update_memory':
+    case 'archive_memory':
+      category = 'writes';
+      break;
+    default:
+      return;
+  }
+  const counts = buckets.get(second) ?? { searches: 0, reads: 0, writes: 0 };
+  counts[category]++;
+  buckets.set(second, counts);
+}
+
+// Runs inside the caller's storage transaction. The table's existence marks the
+// one-time backfill, so a failed write can't leave a partial migration behind.
+function persistUsage(storage: DurableObjectStorage, buckets: UsageBuckets, cutoff: number): void {
+  const { sql } = storage;
+  if (
+    !sql.exec("SELECT 1 FROM sqlite_schema WHERE name = 'account_usage_seconds'").toArray().length
+  ) {
+    sql.exec(`CREATE TABLE account_usage_seconds (
+      second INTEGER PRIMARY KEY, searches INTEGER NOT NULL, reads INTEGER NOT NULL,
+      writes INTEGER NOT NULL
+    )`);
+    for (const { line } of sql.exec<{ line: string }>('SELECT line FROM account_tool_events')) {
+      let event: (Partial<ToolEventFields> & { timestamp?: string }) | null;
+      try {
+        event = JSON.parse(line) as typeof event;
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        continue;
+      }
+      if (typeof event?.timestamp !== 'string') continue;
+      const second = usageSecond(Date.parse(event.timestamp));
+      if (second >= cutoff) recordUsage(buckets, event, second);
+    }
+  }
+  for (const [second, { searches, reads, writes }] of buckets) {
+    if (second < cutoff) continue;
+    sql.exec(
+      `INSERT INTO account_usage_seconds (second, searches, reads, writes) VALUES (?, ?, ?, ?)
+       ON CONFLICT(second) DO UPDATE SET searches = searches + excluded.searches,
+         reads = reads + excluded.reads, writes = writes + excluded.writes`,
+      second,
+      searches,
+      reads,
+      writes,
+    );
+  }
+  sql.exec('DELETE FROM account_usage_seconds WHERE second < ?', cutoff);
+}
+
+export function readAccountUsage(storage: DurableObjectStorage, now = Date.now()): UsageTotals {
+  const end = usageSecond(now);
+  const cutoff = end - USAGE_WINDOW_SECONDS;
+  return storage.transactionSync(() => {
+    ensureTables(storage);
+    persistUsage(storage, new Map(), cutoff);
+    return storage.sql
+      .exec<UsageTotals>(
+        `SELECT coalesce(sum(searches), 0) AS searches, coalesce(sum(reads), 0) AS reads,
+           coalesce(sum(writes), 0) AS writes FROM account_usage_seconds WHERE second BETWEEN ? AND ?`,
+        cutoff,
+        end,
+      )
+      .one();
+  });
+}
+
 async function hydrate(home: string, documents: Documents): Promise<Map<string, string>> {
   const aliases = new Map<string, string>();
   for (const dir of DOCUMENT_DIRS) await mkdir(join(home, dir), { mode: 0o700 });
@@ -260,6 +349,7 @@ export async function withAccountStore<T>(
     const config = loadConfig(home);
 
     const events: EventLine[] = [];
+    const usage: UsageBuckets = new Map();
     let acceptingLogs = true;
     let failedOperation = false;
     if (needsRebuild) dropSearchTables(storage);
@@ -268,15 +358,20 @@ export async function withAccountStore<T>(
     });
     const result = await withSerializedMemoryStore(config.paths.memories, () =>
       withAccountEventLog(
-        config.paths.logs,
-        (filename, line) => {
-          if (
-            acceptingLogs &&
-            events.length < MAX_EVENTS_PER_REQUEST &&
-            Buffer.byteLength(line) <= MAX_EVENT_BYTES
-          ) {
-            events.push({ filename, line });
-          }
+        {
+          logsDir: config.paths.logs,
+          append: (filename, line) => {
+            if (
+              acceptingLogs &&
+              events.length < MAX_EVENTS_PER_REQUEST &&
+              Buffer.byteLength(line) <= MAX_EVENT_BYTES
+            ) {
+              events.push({ filename, line });
+            }
+          },
+          recordUsage: (fields, now) => {
+            if (acceptingLogs) recordUsage(usage, fields, usageSecond(now));
+          },
         },
         async () => {
           try {
@@ -299,6 +394,7 @@ export async function withAccountStore<T>(
     cleaned = true;
     storage.transactionSync(() => {
       writeDocumentChanges(storage, before, after);
+      persistUsage(storage, usage, usageSecond(Date.now()) - USAGE_WINDOW_SECONDS);
       writeEvents(storage, events);
       // The MCP layer can return a tool error without throwing out of the callback.
       storage.sql.exec(
