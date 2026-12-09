@@ -3,7 +3,7 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { oauthProvider, verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { githubProvider, googleProvider } from './social.js';
-import { escapeHtml, page, script, style } from './ui.js';
+import { dashboardPages, escapeHtml, page, script, style } from './ui.js';
 import { BodyLimitError, bufferRequest } from '../request-body.js';
 
 export interface AuthServiceOptions {
@@ -401,10 +401,14 @@ export async function createAuthServiceWithBackend(
         return new Response(script, {
           headers: { 'content-type': 'text/javascript; charset=utf-8' },
         });
-      if (['/', '/oauth/login', '/oauth/consent'].includes(p) && request.method === 'GET') {
+      const dashboard = dashboardPages.find(({ path }) => path === p);
+      if (
+        (dashboard || p === '/oauth/login' || p === '/oauth/consent') &&
+        request.method === 'GET'
+      ) {
         const session = await sessionFor(request);
         const q = url.searchParams.get('oauth_query') ?? url.search.slice(1);
-        if (p !== '/' && q && !(await verifyOAuthQueryParams(q, secret))) return fail(400);
+        if (!dashboard && q && !(await verifyOAuthQueryParams(q, secret))) return fail(400);
         if (p === '/oauth/consent') {
           if (!session || !q) return fail(401);
           const params = new URLSearchParams(q);
@@ -414,21 +418,34 @@ export async function createAuthServiceWithBackend(
             `<p>Signed in as ${escapeHtml(session.user.email)}</p><h2>Connect a client</h2><p>Allow client <strong>${escapeHtml(params.get('client_id') ?? '')}</strong> to read and write your memories${params.get('scope')?.includes('offline_access') ? ' and stay connected' : ''}?</p><button data-consent="yes">Allow access</button> <button data-consent="no">Deny</button>`,
           );
         }
-        if (!session || p === '/oauth/login')
+        if (!session || !dashboard)
           return page(
             `<h2>Sign in</h2>${options.googleClientId ? '<button data-provider="google">Continue with Google</button>' : ''} ${options.githubClientId ? '<button data-provider="github">Continue with GitHub</button>' : ''}${url.searchParams.has('error') ? '<p>Sign-in failed. Use an approved, verified email address.</p>' : ''}`,
           );
-        const consents = await adapter.findMany<{ id: string; clientId: string }>({
-          model: 'oauthConsent',
-          where: [{ field: 'userId', value: session.user.id }],
-        });
-        const usage = await options.readUsage?.(session.user.id);
-        const usageSection = usage
-          ? `<section aria-labelledby="usage-heading"><h2 id="usage-heading">Usage — Last 7 days</h2><ul><li>Searches: ${usage.searches}</li><li>Reads: ${usage.reads}</li><li>Writes: ${usage.writes}</li></ul></section>`
-          : '';
-        return page(
-          `<p>${escapeHtml(session.user.email)}</p><p>Account <code>${escapeHtml(session.user.id)}</code></p><p>Connect your MCP client to <code>${escapeHtml(resource)}</code>.</p>${usageSection}<h2>Connected clients</h2>${consents.length ? `<ul>${consents.map((c) => `<li>${escapeHtml(c.clientId)} <button data-revoke="${escapeHtml(c.id)}">Revoke access</button></li>`).join('')}</ul>` : '<p>No connected clients.</p>'}<button data-signout="yes">Sign out</button>`,
-        );
+        switch (dashboard.path) {
+          case '/':
+            return page(
+              `<p>${escapeHtml(session.user.email)}</p><p>Account <code>${escapeHtml(session.user.id)}</code></p>`,
+              dashboard,
+            );
+          case '/stats': {
+            const usage = await options.readUsage?.(session.user.id);
+            return page(
+              `<section aria-labelledby="usage-heading"><h2 id="usage-heading">Usage — Last 7 days</h2>${usage ? `<ul><li>Searches: ${usage.searches}</li><li>Reads: ${usage.reads}</li><li>Writes: ${usage.writes}</li></ul>` : '<p>Usage data is unavailable.</p>'}</section>`,
+              dashboard,
+            );
+          }
+          case '/connections': {
+            const consents = await adapter.findMany<{ id: string; clientId: string }>({
+              model: 'oauthConsent',
+              where: [{ field: 'userId', value: session.user.id }],
+            });
+            return page(
+              `<p>Connect your MCP client to <code>${escapeHtml(resource)}</code>.</p><h2>Connected clients</h2>${consents.length ? `<ul>${consents.map((c) => `<li>${escapeHtml(c.clientId)} <button data-revoke="${escapeHtml(c.id)}">Revoke access</button></li>`).join('')}</ul>` : '<p>No connected clients.</p>'}`,
+              dashboard,
+            );
+          }
+        }
       }
       if (p === '/oauth/revoke' && request.method === 'POST') {
         const s = await sessionFor(request);

@@ -205,10 +205,49 @@ describe('production OAuth boundary', () => {
     ).toBe(1000);
     expect((await service.authenticate(bearer(issued.access_token)))?.accountId).toBe(owner.id);
   });
+  it('renders each dashboard URL directly with the correct active link and only its own content', async () => {
+    const owner = seedSession();
+    const issued = await tokens(owner.cookie);
+    const paths = [
+      ['/', 'Home', owner.id],
+      ['/stats', 'Stats', 'Usage data is unavailable.'],
+      ['/connections', 'Connections', issued.clientId],
+    ] as const;
+    for (const [path, label, content] of paths) {
+      for (let visit = 0; visit < 2; visit++) {
+        const response = await handle(path, undefined, owner.cookie);
+        expect(response.status).toBe(200);
+        const html = await response.text();
+        expect(html).toContain(`<h1>${label}</h1>`);
+        expect(html).toContain('data-signout="yes"');
+        expect(html).toContain(content);
+        expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+        for (const [link, name, marker] of paths) {
+          expect(html).toContain(
+            `<a href="${link}"${link === path ? ' aria-current="page"' : ''}>${name}</a>`,
+          );
+          if (link !== path) expect(html).not.toContain(marker);
+        }
+      }
+    }
+    const stranger = seedSession(secondEmail);
+    const connections = await handle('/connections', undefined, stranger.cookie);
+    expect(connections.status).toBe(200);
+    const html = await connections.text();
+    expect(html).toContain('No connected clients.');
+    expect(html).not.toContain(issued.clientId);
+  });
   it('preserves offline consent across browser signout while ending session-bound access', async () => {
     const owner = seedSession();
     const issued = await tokens(owner.cookie);
     expect((await handle('/api/auth/sign-out', {}, owner.cookie)).status).toBe(200);
+    for (const path of ['/', '/stats', '/connections']) {
+      const response = await handle(path, undefined, owner.cookie);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain('Sign in');
+      expect(html).not.toContain('aria-current');
+    }
     expect(await service.authenticate(bearer(issued.access_token))).toBeNull();
     const refreshed = await handle('/api/auth/oauth2/token', {
       client_id: issued.clientId,
