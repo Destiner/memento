@@ -426,9 +426,9 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
       });
     expect((await search(reader)).structuredContent).toMatchObject({ result_count: 2 });
     expect((await search(stranger)).structuredContent).toMatchObject({ result_count: 0 });
-    const dashboard = async (account: typeof owner, ignoredAccount: typeof other) => {
+    const dashboard = async (path: string, account: typeof owner, ignoredAccount: typeof other) => {
       const response = status(
-        await dispatch(`/?accountId=${ignoredAccount.id}`, {
+        await dispatch(`${path}?accountId=${ignoredAccount.id}`, {
           headers: { cookie: account.cookie, 'x-memento-account-id': ignoredAccount.id },
         }),
         200,
@@ -436,38 +436,45 @@ test('Wrangler-bundled Worker serves OAuth and persists isolated MCP writes befo
       expect(response.headers.get('cache-control')).toBe('no-store');
       return response.text();
     };
-    const ownerDashboard = await dashboard(owner, other);
-    for (const label of [
-      'Last 7 days',
-      'Searches: 1',
-      'Reads: 2',
-      'Writes: 2',
-      'Connected clients',
-    ]) {
-      expect(ownerDashboard).toContain(label);
+    const home = await dashboard('/', owner, other);
+    expect(home).toContain(owner.id);
+    expect(home).not.toContain(other.id);
+    expect(home).not.toContain('Last 7 days');
+    expect(home).not.toContain('Connected clients');
+    const ownerStats = await dashboard('/stats', owner, other);
+    for (const label of ['Last 7 days', 'Searches: 1', 'Reads: 2', 'Writes: 2']) {
+      expect(ownerStats).toContain(label);
     }
     for (const privateData of ['Spacecraft attitude', 'Quaternions avoid gimbal lock.', ...ids]) {
-      expect(ownerDashboard).not.toContain(privateData);
+      expect(ownerStats).not.toContain(privateData);
     }
-    const otherDashboard = await dashboard(other, owner);
+    const otherStats = await dashboard('/stats', other, owner);
     for (const label of ['Last 7 days', 'Searches: 1', 'Reads: 0', 'Writes: 0']) {
-      expect(otherDashboard).toContain(label);
+      expect(otherStats).toContain(label);
     }
-    const signedOutDashboard = await status(
-      await dispatch('/', {
-        headers: { authorization: `Bearer ${owner.token}` },
-      }),
-      200,
-    ).text();
-    expect(signedOutDashboard).toContain('Sign in');
-    expect(signedOutDashboard).not.toContain('Last 7 days');
+    const connections = await dashboard('/connections', owner, other);
+    expect(connections).toContain('Connected clients');
+    expect(connections).toContain(resource);
+    expect(connections).toContain(clientId);
+    expect(connections).not.toContain('Last 7 days');
+    for (const path of ['/', '/stats', '/connections']) {
+      const signedOutDashboard = await status(
+        await dispatch(path, { headers: { authorization: `Bearer ${owner.token}` } }),
+        200,
+      ).text();
+      expect(signedOutDashboard).toContain('Sign in');
+      expect(signedOutDashboard).not.toContain('aria-current');
+    }
     const grants = (await status(
       await dispatch('/api/auth/oauth2/get-consents', { headers: { cookie: owner.cookie } }),
       200,
     ).json()) as { id: string }[];
     expect(grants).toHaveLength(1);
     status(await post('/oauth/revoke', { id: grants[0]!.id }, other.cookie), 404);
+    expect(connections).toContain(`data-revoke="${grants[0]!.id}"`);
     status(await post('/oauth/revoke', { id: grants[0]!.id }, owner.cookie), 204);
+    expect(await dashboard('/connections', owner, other)).toContain('No connected clients.');
+    expect(await dashboard('/connections', other, owner)).toContain(clientId);
     status(
       await dispatch('/mcp', {
         method: 'POST',

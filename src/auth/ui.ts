@@ -4,9 +4,20 @@ export const escapeHtml = (value: string) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 
-export function page(content: string): Response {
+export const dashboardPages = [
+  { path: '/', label: 'Home' },
+  { path: '/stats', label: 'Stats' },
+  { path: '/connections', label: 'Connections' },
+] as const;
+type DashboardPage = (typeof dashboardPages)[number];
+
+export function page(content: string, current?: DashboardPage): Response {
+  const sidebar = current
+    ? `<aside><strong>Memento</strong><nav aria-label="Dashboard">${dashboardPages.map(({ path, label }) => `<a href="${path}"${path === current.path ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav><button data-signout="yes">Sign out</button></aside>`
+    : '';
+  const body = `<main><h1>${current?.label ?? 'Memento'}</h1>${content}<p id="error" role="alert"></p></main>`;
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Memento</title><link rel="stylesheet" href="/oauth/app.css"><script src="/oauth/app.js" defer></script></head><body><main><h1>Memento</h1>${content}<p id="error" role="alert"></p></main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Memento</title><link rel="stylesheet" href="/oauth/app.css"><script src="/oauth/app.js" defer></script></head><body>${current ? `<div class="dashboard">${sidebar}${body}</div>` : body}</body></html>`,
     {
       headers: { 'content-type': 'text/html; charset=utf-8' },
     },
@@ -17,6 +28,13 @@ export const style = `
 :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; background: light-dark(#f5f6f8, #15171b); color: light-dark(#232832, #e7eaf0); }
 body { margin: 0; padding: 48px 20px; }
 main { max-width: 620px; margin: 0 auto; padding: 32px; border: 1px solid light-dark(#dfe3e9, #343941); border-radius: 16px; background: light-dark(#fff, #1e2228); }
+.dashboard { display: grid; grid-template-columns: minmax(0, 160px) minmax(0, 1fr); gap: 16px; max-width: 864px; margin: 0 auto; }
+.dashboard main { margin: 0; }
+.dashboard nav { display: grid; gap: 4px; margin: 8px 0; }
+.dashboard nav a { padding: 6px 12px; border-radius: 8px; color: inherit; }
+.dashboard nav a[aria-current="page"] { background: light-dark(#dfe7fa, #374666); font-weight: 700; }
+.dashboard nav a:focus-visible { outline: 3px solid #6a8bde; outline-offset: 2px; }
+@media (max-width: 600px) { .dashboard { grid-template-columns: minmax(0, 1fr); } .dashboard nav { display: flex; flex-wrap: wrap; } }
 h1 { margin: 0 0 24px; font-size: 28px; letter-spacing: -.04em; }
 h2 { font-size: 18px; margin-top: 28px; }
 p { overflow-wrap: anywhere; }
@@ -55,7 +73,7 @@ document.addEventListener('click', async event => {
       // OAuth redirects are protocol destinations validated by the authorization server.
       location.assign(result.url);
     } else if (b.dataset.revoke) {
-      await post('/oauth/revoke', { id: b.dataset.revoke }); location.assign('/');
+      await post('/oauth/revoke', { id: b.dataset.revoke }); location.assign('/connections');
     } else if (b.dataset.signout) {
       await post('/api/auth/sign-out', {}); location.assign('/');
     }
