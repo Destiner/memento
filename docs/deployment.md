@@ -4,7 +4,21 @@ The `memento-cf-prod` Cloudflare Worker serves [MCP](https://memento.destiner.io
 sign-in, and account management at `https://memento.destiner.io`. The custom domain
 is the only public ingress; `workers.dev` and preview URLs are disabled.
 
-## Deploy manually
+## Automatic deployment
+
+GitHub Actions runs `bun run check` on pull requests, including the bundled Worker
+integration test. Pushes and merges to `main` deploy directly through Cloudflare
+Workers Builds without repeating the PR suite. No PR previews or GitHub deployment
+secrets are needed.
+
+The production trigger is configured in the Worker's **Settings → Builds**:
+
+- Repository: `Destiner/memento`, root `/`, branch `main` only, all paths.
+- Build: `bun install --frozen-lockfile` with dependency caching enabled.
+- Deploy: `bun run deploy:cloudflare` (Wrangler bundles the Worker).
+- Build variables: `BUN_VERSION=1.4.4`, `NODE_VERSION=24.22.1`, `SKIP_DEPENDENCY_INSTALL=true`.
+
+## Manual recovery
 
 Run `bun install --frozen-lockfile` and `bun run check` on the reviewed revision.
 Before deploying, confirm the intended Cloudflare account, Worker, custom domain,
@@ -23,11 +37,11 @@ Worker, reset its storage, or rename or move the namespaces.
 From the repository root, an authorized operator deploys explicitly:
 
 ```sh
-node_modules/.bin/wrangler deploy --config wrangler.production.jsonc --keep-vars
+bun run deploy:cloudflare
 ```
 
-Use [`wrangler.production.jsonc`](../wrangler.production.jsonc) explicitly; do not
-deploy from the default config. CI runs repository checks only.
+The script explicitly uses [`wrangler.production.jsonc`](../wrangler.production.jsonc)
+and `--keep-vars`. The default config targets staging.
 
 ## Worker configuration
 

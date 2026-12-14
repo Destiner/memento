@@ -78,7 +78,8 @@ export function probeMcpServer(spec: McpServerSpec, timeoutMs = 10_000): Promise
       }
     });
     child.on('error', (error) => fail(`spawn failed: ${error.message}`));
-    child.on('exit', (code) =>
+    // 'exit' can fire before the last stderr chunk arrives.
+    child.on('close', (code) =>
       fail(
         `server exited with code ${String(code)} before handshake. stderr: ${stderr.slice(-500)}`,
       ),
