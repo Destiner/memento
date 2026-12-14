@@ -25,7 +25,7 @@ TypeScript (ESM), Hono, MCP SDK, Better Auth, and Cloudflare Workers with SQLite
 
 ## Patterns
 
-- Deploy manually with `wrangler.production.jsonc`. Preserve the Worker, SQLite namespaces and object names. Never commit credentials, real allowlist emails, private exports, or environment files.
+- PRs run checks only. Workers Builds deploys `main` with `wrangler.production.jsonc`. Preserve the Worker, SQLite namespaces and object names. Never commit credentials, real allowlist emails, private exports, or environment files.
 - Only the verified account ID selects storage. Recheck bearer authority per request and after queueing. Browser sessions never authorize MCP.
 - SQLite stores the authoritative Markdown documents and account config; the search index is derived. Memory IDs come from front matter, not filenames: renamed files must still resolve.
 - Keep operational docs current; retain historical evaluation data needed by experiments.

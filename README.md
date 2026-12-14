@@ -53,7 +53,8 @@ canonical guidance to add to your global `AGENTS.md`. Pass `--server` after
 
 ## Deployment
 
-Production deploys are manual and use `wrangler.production.jsonc`. The
+Cloudflare Workers Builds deploys pushes and merges to `main` using
+`wrangler.production.jsonc`. Pull requests run checks only. The
 [deployment guide](docs/deployment.md) covers stable SQLite Durable Objects,
 private Worker configuration, OAuth, and release checks.
 

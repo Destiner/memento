@@ -22,6 +22,7 @@
   "main": "./dist/index.js",
   "scripts": {
     "build": "tsc",
+    "deploy:cloudflare": "wrangler deploy --config wrangler.production.jsonc --keep-vars",
     "format:check": "prettier --check .",
     "check": "bun run lint && bun run format:check && bun run typecheck && bun run typecheck:cloudflare && bun run typecheck:harness && bun run typecheck:retrospective && bun run test && bun run test:harness && bun run test:retrospective && bun run build",
     "typecheck": "tsc --noEmit",
