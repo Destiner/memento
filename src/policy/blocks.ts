@@ -80,7 +80,13 @@ export const ELIGIBILITY_TESTS: readonly PolicyClause<EligibilityKey>[] = [
 // --- §3 What does not belong ----------------------------------------------
 
 export type DoNotStoreKey =
-  'secrets' | 'transient' | 'repo_facts' | 'copied_docs' | 'speculation' | 'scratch' | 'duplicate';
+  | 'secrets'
+  | 'transient'
+  | 'repo_facts'
+  | 'copied_docs'
+  | 'speculation'
+  | 'scratch'
+  | 'duplicate';
 
 export const DO_NOT_STORE: readonly PolicyClause<DoNotStoreKey>[] = [
   { key: 'secrets', clause: 'secrets, tokens, keys, or customer data', probe: /secrets/ },

@@ -1,7 +1,13 @@
 import type { JsonValue } from './model.js';
 
 export type RedactionKind =
-  'secret' | 'path' | 'email' | 'url_credentials' | 'header' | 'pem' | 'provider_token';
+  | 'secret'
+  | 'path'
+  | 'email'
+  | 'url_credentials'
+  | 'header'
+  | 'pem'
+  | 'provider_token';
 
 export interface RedactionFinding {
   kind: RedactionKind;

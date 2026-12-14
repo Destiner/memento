@@ -142,7 +142,7 @@ async function updateMemoryLocked(
         const skipped = rebuilt.skipped.find(
           (entry) => entry.file === memoryFilename(record.id, record.title),
         );
-        if (skipped !== undefined) throw new Error(skipped.reason);
+        if (skipped !== undefined) throw new Error(skipped.reason, { cause: initialError });
       } catch (rebuildError) {
         throw new MemoryUpdatedPersistenceError(record.id, targetPath, {
           initialError,

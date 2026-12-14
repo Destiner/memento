@@ -354,7 +354,7 @@ function parseJson(value: string): unknown {
   try {
     return JSON.parse(value.trim()) as unknown;
   } catch (error) {
-    throw new Error(`evaluator returned invalid JSON: ${String(error)}`);
+    throw new Error(`evaluator returned invalid JSON: ${String(error)}`, { cause: error });
   }
 }
 

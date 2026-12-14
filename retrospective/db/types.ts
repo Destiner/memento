@@ -173,7 +173,11 @@ export type StoredReviewCommand = ReviewCommand & {
 };
 
 export type PromotionStatus =
-  'started' | 'succeeded' | 'duplicate_candidates' | 'failed' | 'ambiguous';
+  | 'started'
+  | 'succeeded'
+  | 'duplicate_candidates'
+  | 'failed'
+  | 'ambiguous';
 
 export interface PromotionAttempt {
   id: string;
