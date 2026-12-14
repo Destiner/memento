@@ -274,7 +274,8 @@ describe('SQLite account store in workerd', () => {
 
   test('counts only successful memory usage in the trailing window and seeds retained history once', async () => {
     const account = 'usage-window';
-    const now = Math.floor(Date.now() / 1000) * 1000;
+    // Writes prune by wall clock. Keep the test's exact cutoff ahead of that moving boundary.
+    const now = Math.floor(Date.now() / 1000) * 1000 + DAY;
     const event = (tool: string, outcome = 'success', result_outcome?: string) => ({
       tool,
       outcome,
