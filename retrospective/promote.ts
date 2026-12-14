@@ -300,7 +300,8 @@ export async function reconcileStartedPromotionFromHome(
 }
 
 type ResolvedScope =
-  { outcome: 'resolved'; scope: MemoryScope } | { outcome: 'ambiguous'; reason: string };
+  | { outcome: 'resolved'; scope: MemoryScope }
+  | { outcome: 'ambiguous'; reason: string };
 
 async function resolveScope(
   proposal: CaptureProposal,

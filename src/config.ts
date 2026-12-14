@@ -109,7 +109,9 @@ function readConfigFile(path: string): Partial<MementoConfig> {
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
-    throw new Error(`Invalid config JSON at ${path}: ${(error as Error).message}`);
+    throw new Error(`Invalid config JSON at ${path}: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {

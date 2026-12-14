@@ -160,7 +160,8 @@ export class RetrospectiveStore {
 
   setRunStatus(runId: string, status: RunStatus): void {
     const current = this.db.prepare('SELECT status FROM runs WHERE id = ?').get(runId) as
-      { status: RunStatus } | undefined;
+      | { status: RunStatus }
+      | undefined;
     if (!current) throw new Error(`Unknown retrospective run: ${runId}`);
     const order: RunStatus[] = ['ingested', 'evaluated', 'reviewing', 'complete'];
     if (order.indexOf(status) < order.indexOf(current.status)) {
@@ -672,7 +673,8 @@ export class RetrospectiveStore {
   ): PromotionAttempt {
     return this.transaction(() => {
       const current = this.db.prepare('SELECT * FROM promotion_attempts WHERE id = ?').get(id) as
-        PromotionRow | undefined;
+        | PromotionRow
+        | undefined;
       if (!current) throw new Error(`Unknown promotion attempt: ${id}`);
       if (current.status !== 'started') return toPromotion(current);
       const completedAt = this.timestamp();
@@ -774,7 +776,8 @@ export class RetrospectiveStore {
     const where = keyColumns.map((column) => `${column} = $${column}`).join(' AND ');
     const keys = Object.fromEntries(keyColumns.map((column) => [column, values[column] ?? null]));
     const existing = this.db.prepare(`SELECT * FROM ${table} WHERE ${where}`).get(keys) as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
     if (!existing) throw new Error(`Conflicting unique key while inserting ${table}.`);
     const changed = compareColumns.filter((column) => existing[column] !== values[column]);
     if (changed.length > 0) {
@@ -876,7 +879,8 @@ export class RetrospectiveStore {
            AND a.sequence BETWEEN t.start_sequence AND t.end_sequence`,
       )
       .get(comparison.run_id, actualOperationId, comparison.task_id) as
-      { kind: 'search' | 'write' | 'project' | 'read' | 'archive' } | undefined;
+      | { kind: 'search' | 'write' | 'project' | 'read' | 'archive' }
+      | undefined;
     const expectedKind = comparison.kind === 'search' ? 'search' : 'write';
     if (operation?.kind !== expectedKind) {
       throw new Error(

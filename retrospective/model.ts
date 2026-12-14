@@ -32,7 +32,10 @@ export interface NormalizedThread {
 }
 
 export type NormalizedEventKind =
-  'user_message' | 'assistant_message' | 'tool_call' | 'tool_result';
+  | 'user_message'
+  | 'assistant_message'
+  | 'tool_call'
+  | 'tool_result';
 
 export type NormalizedEventRole = 'user' | 'assistant' | 'tool';
 

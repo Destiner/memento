@@ -243,7 +243,11 @@ function comparison(
   fields: {
     actualOperationId?: string;
     label:
-      'timely' | 'missed' | 'attempted_not_stored' | 'transcript_only' | 'unnecessary_candidate';
+      | 'timely'
+      | 'missed'
+      | 'attempted_not_stored'
+      | 'transcript_only'
+      | 'unnecessary_candidate';
   },
 ): void {
   store.insertComparison({

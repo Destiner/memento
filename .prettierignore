@@ -1,7 +1,0 @@
-node_modules/
-dist/
-.wrangler/
-bun.lock
-
-# spec/docs are hand-authored; keep prettier off them
-*.md
