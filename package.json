@@ -54,7 +54,7 @@
     "@cloudflare/workers-types": "^5.20261127.1",
     "@types/node": "^24.10.1",
     "esbuild": "0.28.1",
-    "miniflare": "5.20261123.1-beta",
+    "miniflare": "5.20261201.0-beta",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "tsx": "^4.23.1",
