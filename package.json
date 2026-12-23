@@ -45,7 +45,7 @@
     "@better-auth/oauth-provider": "1.7.17",
     "@modelcontextprotocol/sdk": "^1.19.1",
     "better-auth": "1.7.17",
-    "hono": "4.13.17",
+    "hono": "4.13.26",
     "kysely": "^0.29.8",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
